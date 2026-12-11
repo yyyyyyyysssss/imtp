@@ -186,19 +186,19 @@ const Chat = () => {
                     voiceCallRef.current?.receiveSignalingPreOffer(session, msg.content);
                     return;
                 case SignalingType.OFFER:
-                    voiceCallRef.current?.receiveSignalingOffer(msg.content);
+                    voiceCallRef.current?.receiveSignalingOffer(msg.content, session);
                     return;
                 case SignalingType.ANSWER:
-                    voiceCallRef.current?.receiveSignalingAnswer(msg.content);
+                    voiceCallRef.current?.receiveSignalingAnswer(msg.content, session);
                     return;
                 case SignalingType.CANDIDATE:
-                    voiceCallRef.current?.receiveSignalingCandidate(msg.content);
+                    voiceCallRef.current?.receiveSignalingCandidate(msg.content, session);
                     return;
                 case SignalingType.BUSY:
-                    voiceCallRef.current?.receiveSignalingBusy();
+                    voiceCallRef.current?.receiveSignalingBusy(session);
                     return;
                 case SignalingType.CLOSE:
-                    voiceCallRef.current?.receiveSignalingClose();
+                    voiceCallRef.current?.receiveSignalingClose(session);
                     return;
                 default:
                     return;

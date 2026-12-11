@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import './index.less';
-import { Modal, Image as AntdImage } from "antd";
+import { Modal } from 'antd';
 import { MessageStatus } from '../../../enum';
 import VideoPlay from '../../../components/VideoPlay';
+import CachedImage from '../../cached-image';
 import videoPlayIcon from '../../../assets/img/video-play-48.png';
 
 const defaultMaxHeight = 200;
@@ -11,21 +12,22 @@ const defaultPlayIconMaxHeight = 48;
 const VideoMessage = React.memo(({ content, status, contentMetadata, maxHeight = defaultMaxHeight }) => {
     const { width, height, mediaType, thumbnailUrl, durationDesc } = contentMetadata || {};
     const [videoOpen, setVideoOpen] = useState(false);
-    const [videoOption, setVideoOption] = useState(null);
 
-    useEffect(() => {
-        const videoJsOptions = {
+    const videoOption = useMemo(
+        () => ({
             autoplay: true,
             controls: true,
             responsive: true,
             fluid: true,
-            sources: [{
-                src: content,
-                type: mediaType
-            }]
-        };
-        setVideoOption(videoJsOptions);
-    }, [content, mediaType]);
+            sources: [
+                {
+                    src: content,
+                    type: mediaType
+                }
+            ]
+        }),
+        [content, mediaType]
+    );
 
     const measure = useMemo(() => {
         const w = Number(width);
@@ -48,6 +50,9 @@ const VideoMessage = React.memo(({ content, status, contentMetadata, maxHeight =
     }, [maxHeight, width, height]);
 
     const videoPlay = () => {
+        if (status === MessageStatus.PENDING) {
+            return;
+        }
         setVideoOpen(true);
     };
 
@@ -60,32 +65,31 @@ const VideoMessage = React.memo(({ content, status, contentMetadata, maxHeight =
             <div
                 className="video-div"
                 style={{
-                    backgroundColor: status === MessageStatus.PENDING ? '#000000' : '#1f1f1f',
+                    backgroundColor: status === MessageStatus.PENDING ? '#000000' : '#141923',
                     width: measure.width,
                     height: measure.height,
-                    borderRadius: maxHeight >= defaultMaxHeight ? '6px' : '1px'
+                    borderRadius: maxHeight >= defaultMaxHeight ? '10px' : '4px'
                 }}
                 onClick={videoPlay}
             >
                 {thumbnailUrl && (
-                    <AntdImage
+                    <CachedImage
                         className="video-message"
-                        style={{
-                            width: measure.width,
-                            height: measure.height,
-                            objectFit: 'cover',
-                            display: 'block'
-                        }}
                         width={measure.width}
                         height={measure.height}
                         preview={false}
                         src={thumbnailUrl}
+                        compact
+                        imgStyle={{
+                            objectFit: 'cover',
+                            display: 'block'
+                        }}
                     />
                 )}
                 <div className="video-gradient" />
                 {((status && status !== MessageStatus.PENDING) || !status) && (
                     <div className="video-icon">
-                        <img height={measure.playIconMaxHeight} src={videoPlayIcon} alt="icon" />
+                        <img height={measure.playIconMaxHeight} src={videoPlayIcon} alt="播放视频" draggable={false} />
                     </div>
                 )}
                 {maxHeight >= defaultMaxHeight && durationDesc && (
@@ -94,20 +98,22 @@ const VideoMessage = React.memo(({ content, status, contentMetadata, maxHeight =
                     </div>
                 )}
             </div>
-            <Modal
-                className="video-pay-modal"
-                centered
-                destroyOnClose={true}
-                maskClosable={false}
-                width={400}
-                open={videoOpen}
-                onCancel={videoClose}
-                footer={null}
-            >
-                <div>
-                    <VideoPlay options={videoOption} />
-                </div>
-            </Modal>
+            {videoOpen && (
+                <Modal
+                    className="video-pay-modal"
+                    centered
+                    destroyOnClose={true}
+                    maskClosable={false}
+                    width={460}
+                    open={videoOpen}
+                    onCancel={videoClose}
+                    footer={null}
+                >
+                    <div>
+                        <VideoPlay options={videoOption} />
+                    </div>
+                </Modal>
+            )}
         </>
     );
 });

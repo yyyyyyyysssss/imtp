@@ -1,7 +1,8 @@
 import React, { useMemo } from 'react';
 import './index.less';
-import { Avatar, Popconfirm, Tooltip } from 'antd';
+import { Popconfirm, Tooltip } from 'antd';
 import { DeleteOutlined, TeamOutlined } from '@ant-design/icons';
+import SmartAvatar from '../smart-avatar';
 import { useSelector, useDispatch } from 'react-redux';
 import { DeliveryMethod, MessageType } from '../../enum';
 import { formatChatDate } from '../../utils';
@@ -78,14 +79,14 @@ const UserSessionItem = React.memo(({ sessionId, selected = false, onSelect }) =
             }}
         >
             <div className="oxygen-session-avatar-wrap">
-                <Avatar
+                <SmartAvatar
                     size={44}
                     src={avatar}
+                    name={name}
+                    seed={sessionId || name}
                     shape="square"
                     className="oxygen-session-avatar"
-                >
-                    {(name || '?').slice(0, 1)}
-                </Avatar>
+                />
                 {isGroup && (
                     <span className="oxygen-session-group-chip" title="群聊">
                         <TeamOutlined />

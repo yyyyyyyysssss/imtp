@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, Badge, Modal, Tooltip } from 'antd';
+import { Badge, Modal, Tooltip } from 'antd';
+import SmartAvatar from '../../components/smart-avatar';
 import {
     MessageOutlined,
     UserOutlined,
@@ -158,13 +159,15 @@ const Home = () => {
                         }
                     >
                         <div className="oxygen-user-avatar-wrap">
-                            <Avatar
+                            <SmartAvatar
                                 size={40}
+                                shape="circle"
                                 src={userInfo.avatar}
+                                name={userInfo.nickname}
+                                seed={userInfo.id || userInfo.nickname}
+                                fallbackText="O"
                                 className="oxygen-user-avatar"
-                            >
-                                {(userInfo.nickname || 'O').slice(0, 1).toUpperCase()}
-                            </Avatar>
+                            />
                             <span className={`oxygen-status-dot oxygen-status-dot--${connMeta.cls}`} />
                         </div>
                     </Tooltip>

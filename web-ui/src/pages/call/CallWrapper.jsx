@@ -1,77 +1,124 @@
 import { useDispatch, useSelector } from 'react-redux';
-import { forwardRef, useCallback, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import { startVoiceCall } from '../../redux/slices/chatSlice';
-import { CallOperation } from '../../enum';
+import { CallOperation, Command, SignalingType } from '../../enum';
+import IdGen from '../../utils/IdGen';
 import Call from '.';
 
-
 const CallWrapper = forwardRef(({ sendMessage }, ref) => {
+    const callRef = useRef(null);
+    const dispatch = useDispatch();
 
-    const callRef = useRef()
+    const voiceCall = useSelector((state) => state.chat.voiceCall);
+    const { visible, sessionId: activeSessionId } = voiceCall;
 
-    const dispatch = useDispatch()
+    // 使用 ref 持有最新通话状态，避免外部通过 ref 转发信令时读取到过期闭包
+    const callStateRef = useRef({ visible, activeSessionId });
+    useEffect(() => {
+        callStateRef.current = { visible, activeSessionId };
+    }, [visible, activeSessionId]);
 
-    useImperativeHandle(ref, () => ({
-        receiveSignalingPreOffer: receiveSignalingPreOffer,
-        receiveSignalingOffer: receiveSignalingOffer,
-        receiveSignalingAnswer: receiveSignalingAnswer,
-        receiveSignalingCandidate: receiveSignalingCandidate,
-        receiveSignalingBusy: receiveSignalingBusy,
-        receiveSignalingClose: receiveSignalingClose
-    }))
-
-
-    const voiceCall = useSelector(state => state.chat.voiceCall)
-
-    const { visible } = voiceCall
-
-    const receiveSignalingPreOffer = useCallback((session, callType) => {
-        if (visible) {
-            //发送忙线
-            callRef.current.sendBusy(session)
-        } else {
-            dispatch(startVoiceCall({
-                sessionId: session.id,
-                callOperation: CallOperation.ACCEPT,
-                callType: callType
-            }))
+    const isMatchingActiveSession = (incomingSession) => {
+        const { visible: isVis, activeSessionId: activeId } = callStateRef.current;
+        if (!isVis || !activeId) {
+            return false;
         }
-    }, [visible])
+        if (!incomingSession?.id) {
+            return true;
+        }
+        return String(incomingSession.id) === String(activeId);
+    };
 
-    //接收offer
-    const receiveSignalingOffer = (sdp) => {
-        callRef.current?.receiveSignalingOffer(sdp)
-    }
+    const receiveSignalingPreOffer = useCallback(
+        (session, callType) => {
+            const { visible: isVis, activeSessionId: activeId } = callStateRef.current;
+            if (isVis) {
+                // 同一会话重复 PRE_OFFER 忽略；其他会话来电回复 BUSY
+                if (session?.id && String(session.id) !== String(activeId)) {
+                    if (callRef.current?.sendBusy) {
+                        callRef.current.sendBusy(session);
+                    } else if (sendMessage) {
+                        sendMessage({
+                            cmd: Command.SIGNALING,
+                            ackId: IdGen.nextId(),
+                            signalType: SignalingType.BUSY,
+                            content: null,
+                            sessionId: session.id,
+                            sender: session.userId,
+                            receiver: session.receiverUserId,
+                            deliveryMethod: session.deliveryMethod
+                        });
+                    }
+                }
+                return;
+            }
+            dispatch(
+                startVoiceCall({
+                    sessionId: session.id,
+                    callOperation: CallOperation.ACCEPT,
+                    callType
+                })
+            );
+        },
+        [dispatch, sendMessage]
+    );
 
-    //接收answer
-    const receiveSignalingAnswer = async (sdp) => {
-        callRef.current?.receiveSignalingAnswer(sdp)
-    }
+    const receiveSignalingOffer = useCallback((sdp, session) => {
+        if (!isMatchingActiveSession(session)) {
+            return;
+        }
+        callRef.current?.receiveSignalingOffer(sdp);
+    }, []);
 
-    //接收candidate
-    const receiveSignalingCandidate = (candidate) => {
-        callRef.current?.receiveSignalingCandidate(candidate)
-    }
+    const receiveSignalingAnswer = useCallback((sdp, session) => {
+        if (!isMatchingActiveSession(session)) {
+            return;
+        }
+        callRef.current?.receiveSignalingAnswer(sdp);
+    }, []);
 
-    //接收busy
-    const receiveSignalingBusy = async () => {
-        callRef.current?.receiveSignalingBusy()
-    }
+    const receiveSignalingCandidate = useCallback((candidate, session) => {
+        if (!isMatchingActiveSession(session)) {
+            return;
+        }
+        callRef.current?.receiveSignalingCandidate(candidate);
+    }, []);
 
-    //接收close
-    const receiveSignalingClose = async () => {
-        callRef.current?.receiveSignalingClose()
-    }
+    const receiveSignalingBusy = useCallback((session) => {
+        if (!isMatchingActiveSession(session)) {
+            return;
+        }
+        callRef.current?.receiveSignalingBusy();
+    }, []);
 
+    const receiveSignalingClose = useCallback((session) => {
+        if (!isMatchingActiveSession(session)) {
+            return;
+        }
+        callRef.current?.receiveSignalingClose();
+    }, []);
 
-    return (
-        <>
-            {visible && (
-                <Call ref={callRef} sendMessage={sendMessage} />
-            )}
-        </>
-    )
+    useImperativeHandle(
+        ref,
+        () => ({
+            receiveSignalingPreOffer,
+            receiveSignalingOffer,
+            receiveSignalingAnswer,
+            receiveSignalingCandidate,
+            receiveSignalingBusy,
+            receiveSignalingClose
+        }),
+        [
+            receiveSignalingPreOffer,
+            receiveSignalingOffer,
+            receiveSignalingAnswer,
+            receiveSignalingCandidate,
+            receiveSignalingBusy,
+            receiveSignalingClose
+        ]
+    );
 
-})
+    return <>{visible && <Call ref={callRef} sendMessage={sendMessage} />}</>;
+});
 
-export default CallWrapper
+export default CallWrapper;

@@ -1,6 +1,6 @@
 import React, { useCallback } from 'react';
 import './index.less';
-import { MessageType, MessageStatus } from '../../enum';
+import { MessageType, MessageStatus, CallOperation, CallType, DeliveryMethod } from '../../enum';
 import {
     LoadingOutlined,
     ExclamationCircleFilled,
@@ -8,7 +8,8 @@ import {
     RollbackOutlined,
     DeleteOutlined
 } from '@ant-design/icons';
-import { Avatar, Modal, Tooltip, message as antdMessage } from 'antd';
+import { Modal, Tooltip, message as antdMessage } from 'antd';
+import SmartAvatar from '../smart-avatar';
 import TextMessage from './text-message';
 import ImageMessage from './image-message';
 import FileMessage from './file-message';
@@ -19,16 +20,21 @@ import ProgressOverlayBox from '../ProgressOverlayBox';
 import VoiceCallMessage from './voice-call-message';
 import VideoCallMessage from './video-call-message';
 import MessageQuote from '../message-quote';
-import { deleteMessage } from '../../redux/slices/chatSlice';
+import { deleteMessage, startVoiceCall } from '../../redux/slices/chatSlice';
 import { formatChatDate } from '../../utils';
 
 const TIME_DIVIDER_GAP_MS = 5 * 60 * 1000;
 
-const Message = React.memo(({ sessionId, messageId, prevMessageId, onContextMenu, onQuote }) => {
+const Message = React.memo(({ sessionId, messageId, prevMessageId, localIndex, onContextMenu, onQuote }) => {
     const dispatch = useDispatch();
     const message = useSelector((state) => state.chat.entities.messages[messageId]);
     const prevMessage = useSelector((state) =>
         prevMessageId ? state.chat.entities.messages[prevMessageId] : null
+    );
+    const selfNickname = useSelector((state) => state.chat.userInfo?.nickname);
+    const sessionName = useSelector((state) => state.chat.entities.sessions[sessionId]?.name);
+    const sessionDeliveryMethod = useSelector(
+        (state) => state.chat.entities.sessions[sessionId]?.deliveryMethod
     );
 
     const {
@@ -47,6 +53,35 @@ const Message = React.memo(({ sessionId, messageId, prevMessageId, onContextMenu
 
     const progressInfo = useSelector((state) => state.chat.uploadProgress[progressId]);
 
+    const resolvedDelivery = deliveryMethod || sessionDeliveryMethod;
+    const isGroup = resolvedDelivery === DeliveryMethod.GROUP;
+    const displayName = name || (self ? selfNickname : (!isGroup ? sessionName : '')) || '';
+
+    const handleRedial = useCallback(
+        (callType) => {
+            if (!sessionId || isGroup) {
+                return;
+            }
+            dispatch(
+                startVoiceCall({
+                    sessionId,
+                    callOperation: CallOperation.INVITE,
+                    callType
+                })
+            );
+        },
+        [dispatch, sessionId, isGroup]
+    );
+
+    const handleRedialVoice = useCallback(() => handleRedial(CallType.VOICE), [handleRedial]);
+    const handleRedialVideo = useCallback(() => handleRedial(CallType.VIDEO), [handleRedial]);
+
+    const handleContextMenu = useCallback(
+        (event) => {
+            onContextMenu?.(event, messageId, localIndex);
+        },
+        [onContextMenu, messageId, localIndex]
+    );
     const curTs = Number(timestamp || sendTime || 0);
     const prevTs = Number(prevMessage?.timestamp || prevMessage?.sendTime || 0);
     const showTimeDivider =
@@ -103,6 +138,7 @@ const Message = React.memo(({ sessionId, messageId, prevMessageId, onContextMenu
                         duration={meta?.duration}
                         durationDesc={meta?.durationDesc}
                         self={isSelf}
+                        onRedial={!isGroup ? handleRedialVoice : undefined}
                     />
                 );
             case MessageType.VIDEO_CALL_MESSAGE:
@@ -112,6 +148,7 @@ const Message = React.memo(({ sessionId, messageId, prevMessageId, onContextMenu
                         duration={meta?.duration}
                         durationDesc={meta?.durationDesc}
                         self={isSelf}
+                        onRedial={!isGroup ? handleRedialVideo : undefined}
                     />
                 );
             default:
@@ -185,14 +222,14 @@ const Message = React.memo(({ sessionId, messageId, prevMessageId, onContextMenu
             )}
 
             <div className={`oxygen-message-row ${self ? 'is-self' : 'is-other'}`}>
-                <Avatar
+                <SmartAvatar
                     size={38}
                     shape="square"
                     src={avatar}
+                    name={displayName}
+                    seed={message.sender || displayName}
                     className="oxygen-msg-avatar"
-                >
-                    {(name || '?').slice(0, 1)}
-                </Avatar>
+                />
 
                 <div className={`oxygen-msg-col ${self ? 'is-self' : 'is-other'}`}>
                     {!self && deliveryMethod === 'GROUP' && name && (
@@ -207,7 +244,7 @@ const Message = React.memo(({ sessionId, messageId, prevMessageId, onContextMenu
                     )}
 
                     <div className={`oxygen-msg-bubble-line ${self ? 'is-self' : 'is-other'}`}>
-                        <div className="oxygen-msg-content-wrap" onContextMenu={onContextMenu}>
+                        <div className="oxygen-msg-content-wrap" onContextMenu={handleContextMenu}>
                             {renderItem(type, self, status, content, contentMetadata)}
                         </div>
 

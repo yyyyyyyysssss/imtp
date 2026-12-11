@@ -1,5 +1,6 @@
 import React, { useState, useEffect, forwardRef, useRef, useImperativeHandle, useMemo } from 'react';
-import { Avatar, Button, Dropdown, Input } from 'antd';
+import { Button, Dropdown, Input } from 'antd';
+import SmartAvatar from '../../components/smart-avatar';
 import {
     SearchOutlined,
     MessageOutlined,
@@ -122,14 +123,15 @@ const Group = forwardRef((_props, ref) => {
                                     className={`oxygen-directory-item ${isSelected ? 'is-selected' : ''}`}
                                     onClick={() => setSelectedId(item.id)}
                                 >
-                                    <Avatar
+                                    <SmartAvatar
                                         size={40}
                                         shape="square"
                                         src={item.avatar}
+                                        name={item.groupName}
+                                        seed={item.id || item.groupName}
+                                        fallbackText="群"
                                         className="oxygen-directory-avatar"
-                                    >
-                                        {(item.groupName || '群').slice(0, 1)}
-                                    </Avatar>
+                                    />
                                     <div className="oxygen-directory-item-info">
                                         <span className="oxygen-directory-item-name">{item.groupName}</span>
                                         <span className="oxygen-directory-item-sub">{memberCount} 位成员</span>
@@ -147,14 +149,15 @@ const Group = forwardRef((_props, ref) => {
                 {selectedGroup ? (
                     <div className="oxygen-profile-card">
                         <div className="oxygen-profile-top">
-                            <Avatar
+                            <SmartAvatar
                                 size={68}
                                 shape="square"
                                 src={selectedGroup.avatar}
+                                name={selectedGroup.groupName}
+                                seed={selectedGroup.id || selectedGroup.groupName}
+                                fallbackText="群"
                                 className="oxygen-profile-avatar"
-                            >
-                                {(selectedGroup.groupName || '群').slice(0, 1)}
-                            </Avatar>
+                            />
                             <div className="oxygen-profile-head">
                                 <h3 className="oxygen-profile-name">{selectedGroup.groupName}</h3>
                                 <span className="oxygen-profile-account">
@@ -182,9 +185,13 @@ const Group = forwardRef((_props, ref) => {
                                 <div className="oxygen-group-members-grid">
                                     {selectedGroup.groupUserInfos.slice(0, 12).map((member) => (
                                         <div key={member.id} className="oxygen-group-member-chip">
-                                            <Avatar size={28} src={member.avatar}>
-                                                {(member.note || member.nickname || '?').slice(0, 1)}
-                                            </Avatar>
+                                            <SmartAvatar
+                                                size={28}
+                                                shape="circle"
+                                                src={member.avatar}
+                                                name={member.note || member.nickname}
+                                                seed={member.id || member.nickname}
+                                            />
                                             <span>{member.note || member.nickname}</span>
                                         </div>
                                     ))}

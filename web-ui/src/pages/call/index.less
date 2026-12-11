@@ -1,44 +1,660 @@
+/* =========================================================
+   Oxygen 音视频通话浮窗（适配浅色 Oxygen & 深空暗黑双主题）
+   ========================================================= */
 
-.video {
-    transition: transform 0.3s ease, z-index 0.3s ease;
+.ox-call-shell {
+    position: fixed;
+    z-index: 1050;
+    border-radius: 22px;
+    overflow: hidden;
+    box-shadow: var(--ox-shadow-lg), 0 0 0 1px var(--ox-border-strong);
+    user-select: none;
+    transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease, box-shadow 0.2s ease;
+
+    &.is-voice {
+        width: 324px;
+        height: 492px;
+        top: calc(50vh - 246px);
+        left: calc(50vw - 162px);
+        background:
+            radial-gradient(circle at 50% 18%, var(--ox-accent-soft) 0%, transparent 62%),
+            var(--ox-bg-surface);
+        color: var(--ox-text-primary);
+    }
+
+    &.is-video {
+        width: 376px;
+        height: 604px;
+        top: calc(50vh - 302px);
+        left: calc(50vw - 188px);
+        background: radial-gradient(circle at 50% 24%, #1e293b 0%, #0b0f18 72%);
+        color: #f8fafc;
+    }
+
+    &.is-minimized {
+        width: 240px;
+        height: 60px;
+        top: 24px;
+        left: calc(100vw - 268px);
+        border-radius: 999px;
+        background: var(--ox-bg-surface);
+        color: var(--ox-text-primary);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+
+        .ox-call-video-stage {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            pointer-events: none;
+            overflow: hidden;
+        }
+    }
 }
 
-.large {
+/* ==================== 视频画面与画中画 ==================== */
+
+.ox-call-video-stage {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
-    // object-fit: cover;
-    // object-position: center;
+    background: #0b0f18;
 }
 
+.ox-call-video {
+    display: block;
+    object-fit: cover;
+    background: #0b0f18;
+    transition: opacity 0.2s ease;
 
-.small {
+    &.is-mirrored {
+        transform: scaleX(-1);
+    }
+
+    &.is-hidden-feed {
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    &.is-large {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 1;
+    }
+
+    &.is-small {
+        position: absolute;
+        top: 58px;
+        right: 14px;
+        width: 106px;
+        height: 150px;
+        border-radius: 14px;
+        z-index: 12;
+        cursor: pointer;
+        border: 1.5px solid rgba(255, 255, 255, 0.24);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+}
+
+.ox-call-video-placeholder {
     position: absolute;
-    top: 0;
-    left: 0;
-    width: 38%;
-    height: 200;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: radial-gradient(circle at 50% 35%, #1e293b 0%, #0b0f18 75%);
+    color: rgba(248, 250, 252, 0.78);
+    font-size: 13px;
 }
 
-.control-btn-icon-white {
-    padding: 15px;
-    background-color: white;
-    border-radius: 100%;
-    display: flex;
+.ox-call-pip-overlay {
+    position: absolute;
+    top: 58px;
+    right: 14px;
+    width: 106px;
+    height: 150px;
+    border-radius: 14px;
+    z-index: 13;
     cursor: pointer;
+    overflow: hidden;
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    transition: border-color 0.16s ease;
+
+    &.is-cam-off {
+        background: rgba(15, 23, 42, 0.88);
+        backdrop-filter: blur(8px);
+    }
+
+    &:hover {
+        border-color: rgba(255, 255, 255, 0.55);
+
+        .ox-call-pip-swap-badge {
+            opacity: 1;
+        }
+    }
 }
 
-.control-btn-icon-red {
-    padding: 15px;
-    background-color: red;
-    border-radius: 100%;
+.ox-call-pip-placeholder {
+    width: 100%;
+    height: 100%;
     display: flex;
-    cursor: pointer;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: rgba(248, 250, 252, 0.75);
+    font-size: 11px;
 }
 
-.control-btn-icon-green {
-    padding: 15px;
-    background-color: #00B853;
-    border-radius: 100%;
+.ox-call-pip-swap-badge {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.65);
+    color: #ffffff;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.72;
+    transition: opacity 0.16s ease;
+}
+
+/* ==================== 完整界面 Chrome ==================== */
+
+.ox-call-chrome {
+    position: relative;
+    z-index: 10;
+    width: 100%;
+    height: 100%;
     display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    pointer-events: none;
+
+    > * {
+        pointer-events: auto;
+    }
+
+    &.is-faded {
+        .ox-call-topbar,
+        .ox-call-dock {
+            opacity: 0;
+            pointer-events: none;
+        }
+    }
+}
+
+.ox-call-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px 10px;
+    cursor: move;
+    transition: opacity 0.25s ease;
+
+    .ox-call-shell.is-video & {
+        background: linear-gradient(180deg, rgba(11, 15, 24, 0.68) 0%, transparent 100%);
+    }
+}
+
+.ox-call-topbar-left,
+.ox-call-topbar-center,
+.ox-call-topbar-right {
+    flex: 1;
+    display: flex;
+    align-items: center;
+}
+
+.ox-call-topbar-center {
+    justify-content: center;
+}
+
+.ox-call-topbar-right {
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.ox-call-type-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    background: var(--ox-bg-pill);
+    color: var(--ox-text-secondary);
+
+    .ox-call-shell.is-video & {
+        background: rgba(15, 23, 42, 0.56);
+        backdrop-filter: blur(8px);
+        color: rgba(248, 250, 252, 0.9);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+}
+
+.ox-call-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ox-connecting);
+    display: inline-block;
+
+    &.is-live {
+        background: var(--ox-online);
+        box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.24);
+    }
+}
+
+.ox-call-timer {
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--ox-bg-pill);
+    color: var(--ox-text-primary);
+
+    .ox-call-shell.is-video & {
+        background: rgba(15, 23, 42, 0.58);
+        color: #ffffff;
+        backdrop-filter: blur(8px);
+    }
+}
+
+.ox-call-icon-btn {
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-radius: 9px;
+    background: var(--ox-bg-pill);
+    color: var(--ox-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    &:hover {
+        background: var(--ox-bg-surface-hover);
+        color: var(--ox-text-primary);
+    }
+
+    .ox-call-shell.is-video & {
+        background: rgba(15, 23, 42, 0.56);
+        color: rgba(248, 250, 252, 0.88);
+        backdrop-filter: blur(8px);
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.18);
+            color: #ffffff;
+        }
+    }
+}
+
+.ox-call-banner {
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: rgba(245, 158, 11, 0.16);
+    color: #d97706;
+    border: 1px solid rgba(245, 158, 11, 0.28);
+
+    .ox-call-shell.is-video & {
+        background: rgba(15, 23, 42, 0.72);
+        color: #fbbf24;
+        backdrop-filter: blur(8px);
+    }
+}
+
+/* ==================== 中央头像与状态 ==================== */
+
+.ox-call-center {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 24px 12px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.ox-call-avatar-halo {
+    position: relative;
+    width: 112px;
+    height: 112px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 16px;
+}
+
+.ox-call-ring {
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    border: 2px solid var(--ox-accent);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.ox-call-avatar-halo.is-ringing {
+    .ox-call-ring--1 {
+        animation: oxCallPulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+
+    .ox-call-ring--2 {
+        animation: oxCallPulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) 1.1s infinite;
+    }
+}
+
+.ox-call-avatar-halo.is-active {
+    .ox-call-ring--1 {
+        inset: 6px;
+        border-color: var(--ox-online);
+        opacity: 0.35;
+        animation: oxCallBreathe 2.6s ease-in-out infinite;
+    }
+}
+
+.ox-call-peer-avatar {
+    position: relative;
+    z-index: 2;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18), 0 0 0 3px var(--ox-bg-surface);
+
+    .ox-call-shell.is-video & {
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(255, 255, 255, 0.18);
+    }
+}
+
+.ox-call-peer-name {
+    margin: 0 0 6px;
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.3;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ox-call-status-text {
+    margin: 0;
+    font-size: 13px;
+    color: var(--ox-text-secondary);
+    font-variant-numeric: tabular-nums;
+
+    .ox-call-shell.is-video & {
+        color: rgba(248, 250, 252, 0.78);
+    }
+}
+
+.ox-call-wave {
+    margin-top: 18px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+
+    span {
+        width: 3.5px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--ox-accent);
+        opacity: 0.75;
+        animation: oxCallWave 1.1s ease-in-out infinite;
+
+        &:nth-child(2) {
+            animation-delay: 0.15s;
+        }
+        &:nth-child(3) {
+            animation-delay: 0.3s;
+        }
+        &:nth-child(4) {
+            animation-delay: 0.45s;
+        }
+        &:nth-child(5) {
+            animation-delay: 0.6s;
+        }
+    }
+}
+
+/* ==================== 底部控制栏 ==================== */
+
+.ox-call-dock {
+    padding: 14px 24px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    transition: opacity 0.25s ease;
+
+    .ox-call-shell.is-video & {
+        background: linear-gradient(0deg, rgba(11, 15, 24, 0.82) 0%, rgba(11, 15, 24, 0.35) 70%, transparent 100%);
+    }
+}
+
+.ox-call-tools-row,
+.ox-call-primary-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+}
+
+.ox-call-action-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+}
+
+.ox-call-btn {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    border: 1px solid var(--ox-border);
+    background: var(--ox-bg-pill);
+    color: var(--ox-text-primary);
+    font-size: 21px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.14s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+
+    &:hover {
+        transform: translateY(-1px);
+        background: var(--ox-bg-surface-hover);
+    }
+
+    &:active {
+        transform: scale(0.96);
+    }
+
+    &.is-toggled {
+        background: var(--ox-text-primary);
+        color: var(--ox-bg-surface);
+        border-color: transparent;
+    }
+
+    .ox-call-shell.is-video & {
+        background: rgba(255, 255, 255, 0.16);
+        border-color: rgba(255, 255, 255, 0.14);
+        color: #ffffff;
+        backdrop-filter: blur(12px);
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.26);
+        }
+
+        &.is-toggled {
+            background: #ffffff;
+            color: #0f172a;
+        }
+    }
+
+    &.is-hangup {
+        width: 56px;
+        height: 56px;
+        border: none;
+        background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+        color: #ffffff;
+        box-shadow: 0 8px 20px rgba(239, 68, 68, 0.36);
+
+        &:hover {
+            filter: brightness(1.06);
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+        }
+    }
+
+    &.is-accept {
+        width: 56px;
+        height: 56px;
+        border: none;
+        background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+        color: #ffffff;
+        font-size: 23px;
+        box-shadow: 0 8px 20px rgba(34, 197, 94, 0.36);
+
+        &:hover {
+            filter: brightness(1.06);
+            background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+        }
+    }
+}
+
+.ox-call-btn-label {
+    font-size: 11.5px;
+    color: var(--ox-text-secondary);
+    line-height: 1.2;
+
+    .ox-call-shell.is-video & {
+        color: rgba(248, 250, 252, 0.84);
+    }
+}
+
+/* ==================== 最小化悬浮胶囊 ==================== */
+
+.ox-call-mini {
+    width: 100%;
+    height: 100%;
+    padding: 0 10px 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: move;
+}
+
+.ox-call-mini-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ox-call-mini-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ox-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ox-call-mini-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--ox-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.ox-call-mini-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ox-call-mini-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: var(--ox-bg-pill);
+    color: var(--ox-text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.14s ease;
+
+    &:hover {
+        background: var(--ox-bg-surface-hover);
+        transform: scale(1.05);
+    }
+
+    &.is-danger {
+        background: #ef4444;
+        color: #ffffff;
+
+        &:hover {
+            background: #dc2626;
+        }
+    }
+}
+
+/* ==================== 动画 ==================== */
+
+@keyframes oxCallPulse {
+    0% {
+        transform: scale(0.92);
+        opacity: 0.55;
+    }
+    100% {
+        transform: scale(1.42);
+        opacity: 0;
+    }
+}
+
+@keyframes oxCallBreathe {
+    0%,
+    100% {
+        transform: scale(0.98);
+        opacity: 0.25;
+    }
+    50% {
+        transform: scale(1.06);
+        opacity: 0.52;
+    }
+}
+
+@keyframes oxCallWave {
+    0%,
+    100% {
+        height: 7px;
+        opacity: 0.45;
+    }
+    50% {
+        height: 20px;
+        opacity: 0.95;
+    }
 }

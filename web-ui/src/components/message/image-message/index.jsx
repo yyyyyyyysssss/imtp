@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import './index.less';
-import { Image as AntdImage } from "antd";
 import { MessageStatus } from '../../../enum';
+import CachedImage from '../../cached-image';
 
 const DEFAULT_MAX_WIDTH = 220;
 const DEFAULT_MAX_HEIGHT = 200;
@@ -22,36 +22,44 @@ const calcImageDimensions = (width, height, maxWidth, maxHeight) => {
     };
 };
 
-const ImageMessage = React.memo(({ content, contentMetadata, status, maxHeight = DEFAULT_MAX_HEIGHT, maxWidth = DEFAULT_MAX_WIDTH }) => {
-    const box = useMemo(
-        () => calcImageDimensions(contentMetadata?.width, contentMetadata?.height, maxWidth, maxHeight),
-        [contentMetadata?.width, contentMetadata?.height, maxWidth, maxHeight]
-    );
+const ImageMessage = React.memo(
+    ({
+        content,
+        contentMetadata,
+        status,
+        maxHeight = DEFAULT_MAX_HEIGHT,
+        maxWidth = DEFAULT_MAX_WIDTH
+    }) => {
+        const box = useMemo(
+            () => calcImageDimensions(contentMetadata?.width, contentMetadata?.height, maxWidth, maxHeight),
+            [contentMetadata?.width, contentMetadata?.height, maxWidth, maxHeight]
+        );
 
-    const isPending = status === MessageStatus.PENDING;
+        const isPending = status === MessageStatus.PENDING;
 
-    return (
-        <div
-            className="image-message-box"
-            style={{
-                width: box.width,
-                height: box.height
-            }}
-        >
-            <AntdImage
-                className="image-message"
-                width={box.width}
-                height={box.height}
-                preview={!isPending}
-                src={content}
+        return (
+            <div
+                className="image-message-box"
                 style={{
-                    filter: isPending ? 'blur(5px)' : 'none',
-                    objectFit: 'cover',
-                    display: 'block'
+                    width: box.width,
+                    height: box.height
                 }}
-            />
-        </div>
-    );
-});
+            >
+                <CachedImage
+                    className="image-message"
+                    width={box.width}
+                    height={box.height}
+                    preview={!isPending}
+                    src={content}
+                    imgStyle={{
+                        filter: isPending ? 'blur(5px)' : 'none',
+                        objectFit: 'cover',
+                        display: 'block'
+                    }}
+                />
+            </div>
+        );
+    }
+);
 
 export default ImageMessage;

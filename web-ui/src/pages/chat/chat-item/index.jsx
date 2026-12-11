@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Avatar, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { PhoneOutlined, VideoCameraOutlined } from '@ant-design/icons';
+import SmartAvatar from '../../../components/smart-avatar';
 import { useDispatch, useSelector } from 'react-redux';
 import { fetchMessageByUserSessionId } from '../../../api/ApiService';
 import ChatItemFooter from '../../../components/chat-item-footer';
@@ -165,14 +166,14 @@ const ChatItem = React.memo(({ sessionId }) => {
             {/* 顶部会话栏 */}
             <header className="oxygen-room-header">
                 <div className="oxygen-room-header-left">
-                    <Avatar
+                    <SmartAvatar
                         size={38}
                         src={session.avatar}
+                        name={session.name}
+                        seed={session.id || session.name}
                         shape="square"
                         className="oxygen-room-avatar"
-                    >
-                        {(session.name || '?').slice(0, 1)}
-                    </Avatar>
+                    />
                     <div className="oxygen-room-title-group">
                         <div className="oxygen-room-title-row">
                             <span className="oxygen-room-title">{session.name}</span>

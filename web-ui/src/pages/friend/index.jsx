@@ -1,5 +1,6 @@
 import React, { useState, useEffect, forwardRef, useImperativeHandle, useRef, useMemo } from 'react';
-import { Avatar, Button, Dropdown, Input } from 'antd';
+import { Button, Dropdown, Input } from 'antd';
+import SmartAvatar from '../../components/smart-avatar';
 import {
     SearchOutlined,
     MessageOutlined,
@@ -115,14 +116,14 @@ const Friend = forwardRef((_props, ref) => {
                                     className={`oxygen-directory-item ${isSelected ? 'is-selected' : ''}`}
                                     onClick={() => setSelectedId(item.id)}
                                 >
-                                    <Avatar
+                                    <SmartAvatar
                                         size={40}
                                         shape="square"
                                         src={item.avatar}
+                                        name={displayName}
+                                        seed={item.id || displayName}
                                         className="oxygen-directory-avatar"
-                                    >
-                                        {(displayName || '?').slice(0, 1)}
-                                    </Avatar>
+                                    />
                                     <div className="oxygen-directory-item-info">
                                         <span className="oxygen-directory-item-name">{displayName}</span>
                                         {item.tagline && (
@@ -142,14 +143,14 @@ const Friend = forwardRef((_props, ref) => {
                 {selectedFriend ? (
                     <div className="oxygen-profile-card">
                         <div className="oxygen-profile-top">
-                            <Avatar
+                            <SmartAvatar
                                 size={68}
                                 shape="square"
                                 src={selectedFriend.avatar}
+                                name={selectedFriend.note || selectedFriend.nickname}
+                                seed={selectedFriend.id || selectedFriend.nickname}
                                 className="oxygen-profile-avatar"
-                            >
-                                {(selectedFriend.note || selectedFriend.nickname || '?').slice(0, 1)}
-                            </Avatar>
+                            />
                             <div className="oxygen-profile-head">
                                 <div className="oxygen-profile-name-row">
                                     <h3 className="oxygen-profile-name">

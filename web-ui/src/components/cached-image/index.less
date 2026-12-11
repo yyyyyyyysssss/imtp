@@ -1,0 +1,85 @@
+.ox-cached-image {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    background-color: var(--ox-bg-pill);
+    line-height: 0;
+
+    &.is-clickable {
+        cursor: zoom-in;
+
+        &:hover .ox-cached-image-el {
+            filter: brightness(0.96);
+        }
+    }
+}
+
+.ox-cached-image-el {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: filter 0.16s ease;
+    animation: oxMediaFadeIn 0.2s ease-out;
+
+    &.is-instant {
+        animation: none;
+    }
+}
+
+.ox-cached-image-skeleton {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(
+        110deg,
+        var(--ox-bg-pill) 25%,
+        var(--ox-bg-surface-hover) 50%,
+        var(--ox-bg-pill) 75%
+    );
+    background-size: 200% 100%;
+    animation: oxMediaShimmer 1.3s ease-in-out infinite;
+}
+
+.ox-cached-image-fallback {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px;
+    color: var(--ox-text-muted);
+    font-size: 12px;
+    line-height: 1.3;
+    text-align: center;
+    user-select: none;
+
+    &.is-compact {
+        padding: 0;
+        gap: 0;
+    }
+}
+
+.ox-cached-image-fallback-icon {
+    font-size: 20px;
+    opacity: 0.72;
+}
+
+@keyframes oxMediaFadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes oxMediaShimmer {
+    0% {
+        background-position: 200% 0;
+    }
+    100% {
+        background-position: -200% 0;
+    }
+}

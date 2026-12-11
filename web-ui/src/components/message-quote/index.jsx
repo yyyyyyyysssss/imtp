@@ -9,7 +9,26 @@ import {
     VideoCameraOutlined
 } from '@ant-design/icons';
 import './index.less';
-import { MessageType } from '../../enum';
+import { CallStatus, MessageType } from '../../enum';
+import CachedImage from '../cached-image';
+
+const formatQuotedCallStatus = (meta) => {
+    if (!meta?.callStatus) {
+        return meta?.durationDesc ? ` · ${meta.durationDesc}` : '';
+    }
+    switch (meta.callStatus) {
+        case CallStatus.COMPLETED:
+            return meta.durationDesc ? ` · ${meta.durationDesc}` : ' · 已结束';
+        case CallStatus.CANCELLED:
+            return ' · 已取消';
+        case CallStatus.REFUSED:
+            return ' · 已拒接';
+        case CallStatus.INTERRUPTED:
+            return ' · 通话中断';
+        default:
+            return '';
+    }
+};
 
 const MessageQuote = React.memo(({ message, variant = 'bubble-other' }) => {
     const { type, name, content, contentMetadata } = message || {};
@@ -71,20 +90,14 @@ const MessageQuote = React.memo(({ message, variant = 'bubble-other' }) => {
                 return (
                     <div className="ox-quote-media-label">
                         <PhoneOutlined />
-                        <span>
-                            语音通话
-                            {contentMetadata?.durationDesc ? ` · ${contentMetadata.durationDesc}` : ''}
-                        </span>
+                        <span>语音通话{formatQuotedCallStatus(contentMetadata)}</span>
                     </div>
                 );
             case MessageType.VIDEO_CALL_MESSAGE:
                 return (
                     <div className="ox-quote-media-label">
                         <VideoCameraOutlined />
-                        <span>
-                            视频通话
-                            {contentMetadata?.durationDesc ? ` · ${contentMetadata.durationDesc}` : ''}
-                        </span>
+                        <span>视频通话{formatQuotedCallStatus(contentMetadata)}</span>
                     </div>
                 );
             default:
@@ -97,7 +110,13 @@ const MessageQuote = React.memo(({ message, variant = 'bubble-other' }) => {
             <span className="ox-quote-bar" aria-hidden="true" />
             {thumbSrc && (
                 <div className="ox-quote-thumb">
-                    <img src={thumbSrc} alt="" />
+                    <CachedImage
+                        src={thumbSrc}
+                        width="100%"
+                        height="100%"
+                        compact
+                        preview={false}
+                    />
                     {isVideoWithThumb && <PlayCircleOutlined className="ox-quote-thumb-play" />}
                 </div>
             )}

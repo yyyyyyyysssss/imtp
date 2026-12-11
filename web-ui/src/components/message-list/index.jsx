@@ -277,10 +277,9 @@ const MessageList = React.memo(
                             sessionId={sessionId}
                             messageId={messageId}
                             prevMessageId={prevMessageId}
+                            localIndex={localIndex}
                             onQuote={onQuoteMessage}
-                            onContextMenu={(event) =>
-                                onMessageContextMenu?.(event, messageId, localIndex)
-                            }
+                            onContextMenu={onMessageContextMenu}
                         />
                     </div>
                 );
@@ -332,7 +331,7 @@ const MessageList = React.memo(
                     atBottomThreshold={60}
                     atBottomStateChange={handleAtBottomStateChange}
                     followOutput={handleFollowOutput}
-                    increaseViewportBy={{ top: 240, bottom: 240 }}
+                    increaseViewportBy={{ top: 600, bottom: 600 }}
                     defaultItemHeight={68}
                 />
 
