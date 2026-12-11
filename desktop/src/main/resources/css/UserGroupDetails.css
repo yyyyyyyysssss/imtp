@@ -1,8 +1,0 @@
-
-#groupSendMessagePane{
-    -fx-padding: 5 10 5 10;
-}
-
-#groupSendMessagePane:hover{
-    -fx-background-color: lightgray;
-}

@@ -3,8 +3,8 @@ package org.imtp.desktop.component;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
-import org.imtp.desktop.Config;
 import org.imtp.common.utils.JsonUtil;
+import org.imtp.desktop.Config;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
@@ -16,140 +16,152 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
-/**
- * @Description
- * @Author ys
- * @Date 2024/7/12 14:59
- */
 @Slf4j
 public class OKHttpClientHelper {
 
+    private static final MediaType JSON_MEDIA_TYPE = MediaType.parse("application/json; charset=utf-8");
+
     private final OkHttpClient okHttpClient;
+    private final Config config;
 
-    private static volatile OKHttpClientHelper okHttpClientHelper;
-
-    private static final Lock lock = new ReentrantLock();
-
-    private Config config;
+    private static volatile OKHttpClientHelper instance;
+    private static final Lock LOCK = new ReentrantLock();
 
     private OKHttpClientHelper() {
-        this.okHttpClient = okHttpClient();
+        this.okHttpClient = buildClient();
         this.config = Config.getInstance();
     }
 
     public static OKHttpClientHelper getInstance() {
-        if (okHttpClientHelper == null) {
+        if (instance == null) {
+            LOCK.lock();
             try {
-                if (okHttpClientHelper == null) {
-                    lock.lock();
-                    okHttpClientHelper = new OKHttpClientHelper();
+                if (instance == null) {
+                    instance = new OKHttpClientHelper();
                 }
             } finally {
-                lock.unlock();
+                LOCK.unlock();
             }
         }
-        return okHttpClientHelper;
+        return instance;
+    }
+
+    public OkHttpClient rawClient() {
+        return okHttpClient;
     }
 
     public <T> T doGet(String url, TypeReference<T> typeReference) {
-        Request request = new Request
-                .Builder()
-                .url(config.getApiHost() + url)
+        Request request = new Request.Builder()
+                .url(resolveUrl(url))
                 .get()
                 .build();
-        return execute(request,typeReference);
+        return execute(request, typeReference);
     }
 
-    public <T> T doPost(String url,Object body,TypeReference<T> typeReference){
-        RequestBody requestBody = RequestBody.create(JsonUtil.toJSONString(body), MediaType.parse("application/json; charset=utf-8"));
-        Request request = new Request
-                .Builder()
-                .url(config.getApiHost() + url)
+    public <T> T doPost(String url, Object body, TypeReference<T> typeReference) {
+        RequestBody requestBody = body == null
+                ? RequestBody.create(new byte[0], JSON_MEDIA_TYPE)
+                : RequestBody.create(JsonUtil.toJSONString(body), JSON_MEDIA_TYPE);
+        Request request = new Request.Builder()
+                .url(resolveUrl(url))
                 .post(requestBody)
                 .build();
-        return execute(request,typeReference);
+        return execute(request, typeReference);
     }
 
-    public <T> T doPost(String url,RequestBody requestBody,TypeReference<T> typeReference){
-        Request request = new Request
-                .Builder()
-                .url(config.getApiHost() + url)
+    public <T> T doPost(String url, RequestBody requestBody, TypeReference<T> typeReference) {
+        Request request = new Request.Builder()
+                .url(resolveUrl(url))
                 .post(requestBody)
                 .build();
-        return execute(request,typeReference);
+        return execute(request, typeReference);
     }
 
-    public void doPost(String url,Object body,Callback callback){
-        RequestBody requestBody = RequestBody.create(JsonUtil.toJSONString(body), MediaType.parse("application/json; charset=utf-8"));
-        Request request = new Request
-                .Builder()
-                .url(config.getApiHost() + url)
+    public <T> T doDelete(String url, Object body, TypeReference<T> typeReference) {
+        RequestBody requestBody = body == null
+                ? RequestBody.create(new byte[0], JSON_MEDIA_TYPE)
+                : RequestBody.create(JsonUtil.toJSONString(body), JSON_MEDIA_TYPE);
+        Request request = new Request.Builder()
+                .url(resolveUrl(url))
+                .delete(requestBody)
+                .build();
+        return execute(request, typeReference);
+    }
+
+    public void doPost(String url, Object body, Callback callback) {
+        RequestBody requestBody = RequestBody.create(JsonUtil.toJSONString(body), JSON_MEDIA_TYPE);
+        Request request = new Request.Builder()
+                .url(resolveUrl(url))
                 .post(requestBody)
                 .build();
-        execute(request,callback);
+        execute(request, callback);
     }
 
-    public void execute(Request request,Callback callback){
+    public void asyncGet(String url, Callback callback) {
+        Request request = new Request.Builder()
+                .url(resolveUrl(url))
+                .get()
+                .build();
+        execute(request, callback);
+    }
+
+    public void execute(Request request, Callback callback) {
         okHttpClient.newCall(request).enqueue(callback);
     }
 
-    public <T> T execute(Request request,TypeReference<T> typeReference){
+    public <T> T execute(Request request, TypeReference<T> typeReference) {
         try (Response response = okHttpClient.newCall(request).execute()) {
             ResponseBody body = response.body();
             if (response.isSuccessful()) {
-                String str;
-                if (body != null && !(str = body.string()).isEmpty()) {
-                    return JsonUtil.parseObject(str, typeReference);
+                if (body != null) {
+                    String str = body.string();
+                    if (!str.isEmpty()) {
+                        return JsonUtil.parseObject(str, typeReference);
+                    }
                 }
                 return null;
-            }else {
-                String error = null;
-                if (body != null) {
-                    error = body.string();
-                }
-                throw new RuntimeException("Request Failed Url: " + request.url().url().getPath() + "; response code : " + response.code() + "; error msg : " + error);
+            } else {
+                String error = body != null ? body.string() : "";
+                throw new RuntimeException("HTTP " + response.code() + " " + request.url().encodedPath() + ": " + error);
             }
         } catch (IOException e) {
-            log.error("Request Error", e);
+            log.error("HTTP request error: {}", request.url(), e);
+            throw new RuntimeException(e);
         }
-        return null;
     }
 
-    public void asyncGet(String url,Callback callback){
-        Request request = new Request
-                .Builder()
-                .url(config.getApiHost() + url)
-                .get()
-                .build();
-        execute(request,callback);
+    private String resolveUrl(String url) {
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            return url;
+        }
+        return config.getApiHost() + url;
     }
 
-
-    private OkHttpClient okHttpClient() {
-        return new OkHttpClient
-                .Builder()
-                .connectionPool(new ConnectionPool(100, 30, TimeUnit.SECONDS))
+    private OkHttpClient buildClient() {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .connectionPool(new ConnectionPool(50, 30, TimeUnit.SECONDS))
                 .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false)
-                .sslSocketFactory(createSSLSocketFactory(), new TrustAllCerts())
-                .hostnameVerifier((h, s) -> true)
-                .addInterceptor(new AuthorizationInterceptor())
-                .build();
-
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .addInterceptor(new AuthorizationInterceptor());
+        SSLSocketFactory sf = createSSLSocketFactory();
+        if (sf != null) {
+            builder.sslSocketFactory(sf, new TrustAllCerts())
+                    .hostnameVerifier((h, s) -> true);
+        }
+        return builder.build();
     }
 
     private SSLSocketFactory createSSLSocketFactory() {
-        SSLSocketFactory sslSocketFactory = null;
         try {
             SSLContext tls = SSLContext.getInstance("TLS");
             tls.init(null, new TrustManager[]{new TrustAllCerts()}, null);
-            sslSocketFactory = tls.getSocketFactory();
+            return tls.getSocketFactory();
         } catch (Exception e) {
-            log.error("init okhttp SSLSocketFactory error", e);
+            log.error("Init okhttp SSLSocketFactory error", e);
+            return null;
         }
-        return sslSocketFactory;
     }
 
     public static class TrustAllCerts implements X509TrustManager {
@@ -165,7 +177,5 @@ public class OKHttpClientHelper {
         public X509Certificate[] getAcceptedIssuers() {
             return new X509Certificate[0];
         }
-
     }
-
 }

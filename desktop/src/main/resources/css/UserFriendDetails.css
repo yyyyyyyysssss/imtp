@@ -1,8 +1,0 @@
-
-#friendSendMessagePane{
-    -fx-padding: 5 10 5 10;
-}
-
-#friendSendMessagePane:hover{
-    -fx-background-color: lightgray;
-}

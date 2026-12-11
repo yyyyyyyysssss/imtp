@@ -13,7 +13,7 @@ import org.imtp.desktop.context.DefaultClientUserChannelContext;
 @ChannelHandler.Sharable
 public class AuthenticationHandler extends AbstractMessageModelHandler<Packet> {
 
-    private ClientCmdHandlerHandler clientCmdHandlerHandler;
+    private volatile ClientCmdHandlerHandler clientCmdHandlerHandler;
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, Packet msg) {
@@ -22,21 +22,29 @@ public class AuthenticationHandler extends AbstractMessageModelHandler<Packet> {
                 UserInfo userInfo = authenticationResponse.getUserInfo();
                 DefaultClientUserChannelContext clientContext =
                         (DefaultClientUserChannelContext) ClientContextHolder.clientContext();
-                clientContext.setUserInfo(userInfo);
-                if (clientCmdHandlerHandler == null) {
+                boolean isReconnect = this.clientCmdHandlerHandler != null;
+                if (clientContext != null) {
+                    clientContext.setUserInfo(userInfo);
+                }
+                if (this.clientCmdHandlerHandler == null) {
                     this.clientCmdHandlerHandler = new ClientCmdHandlerHandler();
                 }
-                ctx.pipeline().addLast(clientCmdHandlerHandler).remove(this);
+                ctx.pipeline().addLast(this.clientCmdHandlerHandler).remove(this);
                 ctx.pipeline().fireChannelActive();
+                if (clientContext != null && clientContext.client() != null) {
+                    clientContext.client().notifyAuthenticated(isReconnect);
+                }
             } else {
-                log.warn("Login failed");
+                log.warn("IMTP authentication failed");
             }
             publishMessage(authenticationResponse);
         }
     }
 
     public void setClientCmdHandlerHandler(ChannelHandler channelHandler) {
-        this.clientCmdHandlerHandler = (ClientCmdHandlerHandler) channelHandler;
+        if (channelHandler instanceof ClientCmdHandlerHandler handler) {
+            this.clientCmdHandlerHandler = handler;
+        }
     }
 
     public ClientCmdHandlerHandler getClientCmdHandlerHandler() {

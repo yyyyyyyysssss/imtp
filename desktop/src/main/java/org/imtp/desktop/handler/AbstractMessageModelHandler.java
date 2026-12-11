@@ -130,8 +130,10 @@ public abstract class AbstractMessageModelHandler<T> extends SimpleChannelInboun
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
-        Client client = ClientContextHolder.clientContext().client();
-        client.resetChannelHandler(this);
-        client.connect();
+        if (ClientContextHolder.clientContext() != null && ClientContextHolder.clientContext().client() != null) {
+            Client client = ClientContextHolder.clientContext().client();
+            client.resetChannelHandler(this);
+        }
+        super.channelInactive(ctx);
     }
 }

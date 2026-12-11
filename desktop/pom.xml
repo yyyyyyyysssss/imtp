@@ -9,7 +9,7 @@
 
     <groupId>org.imtp</groupId>
     <artifactId>desktop</artifactId>
-    <description>客户端</description>
+    <description>Oxygen IMTP JavaFX 21 桌面客户端</description>
 
     <name>desktop</name>
     <url>http://maven.apache.org</url>
@@ -18,95 +18,93 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <common.version>1.0.0-SNAPSHOT</common.version>
-        <javafx.version>21</javafx.version>
+        <javafx.version>21.0.5</javafx.version>
         <javafx.plugin.version>0.0.8</javafx.plugin.version>
-        <gluonfx.plugin.version>1.0.23</gluonfx.plugin.version>
+        <atlantafx.version>2.0.1</atlantafx.version>
+        <ikonli.version>12.3.1</ikonli.version>
+        <webrtc.version>0.10.0</webrtc.version>
+        <webrtc.classifier>windows-x86_64</webrtc.classifier>
         <lombok.version>1.18.30</lombok.version>
+        <app.name>Oxygen</app.name>
+        <app.version>1.0.0</app.version>
+        <app.vendor>IMTP</app.vendor>
     </properties>
 
     <dependencies>
-
         <dependency>
             <groupId>org.imtp</groupId>
             <artifactId>common</artifactId>
             <version>${common.version}</version>
         </dependency>
 
-
-        <!-- https://mvnrepository.com/artifact/org.openjfx/javafx-controls -->
+        <!-- JavaFX 21 核心模块 -->
         <dependency>
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-controls</artifactId>
             <version>${javafx.version}</version>
         </dependency>
-
-        <!-- https://mvnrepository.com/artifact/org.openjfx/javafx-media -->
-        <dependency>
-            <groupId>org.openjfx</groupId>
-            <artifactId>javafx-media</artifactId>
-            <version>${javafx.version}</version>
-        </dependency>
-
-
-        <!-- https://mvnrepository.com/artifact/org.openjfx/javafx-fxml -->
-        <dependency>
-            <groupId>org.openjfx</groupId>
-            <artifactId>javafx-fxml</artifactId>
-            <version>${javafx.version}</version>
-        </dependency>
-
         <dependency>
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-graphics</artifactId>
             <version>${javafx.version}</version>
         </dependency>
-
         <dependency>
-            <groupId>com.gluonhq</groupId>
-            <artifactId>emoji</artifactId>
-            <version>1.0.1</version>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-media</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-swing</artifactId>
+            <version>${javafx.version}</version>
         </dependency>
 
+        <!-- 现代 JavaFX 主题系统 (AtlantaFX) -->
         <dependency>
-            <groupId>com.gluonhq</groupId>
-            <artifactId>rich-text-area</artifactId>
-            <version>1.1.3</version>
+            <groupId>io.github.mkpaz</groupId>
+            <artifactId>atlantafx-base</artifactId>
+            <version>${atlantafx.version}</version>
         </dependency>
 
-        <!-- https://mvnrepository.com/artifact/com.squareup.okhttp3/okhttp -->
+        <!-- 矢量图标库 (Ikonli Feather) -->
+        <dependency>
+            <groupId>org.kordamp.ikonli</groupId>
+            <artifactId>ikonli-javafx</artifactId>
+            <version>${ikonli.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kordamp.ikonli</groupId>
+            <artifactId>ikonli-feather-pack</artifactId>
+            <version>${ikonli.version}</version>
+        </dependency>
+
+        <!-- 轻量级原生 WebRTC (支持语音/视频通话，与 web-ui 互通) -->
+        <dependency>
+            <groupId>dev.onvoid.webrtc</groupId>
+            <artifactId>webrtc-java</artifactId>
+            <version>${webrtc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>dev.onvoid.webrtc</groupId>
+            <artifactId>webrtc-java</artifactId>
+            <version>${webrtc.version}</version>
+            <classifier>${webrtc.classifier}</classifier>
+        </dependency>
+
+        <!-- HTTP 客户端 -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
             <artifactId>okhttp</artifactId>
             <version>4.12.0</version>
         </dependency>
 
-        <!-- https://mvnrepository.com/artifact/org.bytedeco/javacv-platform -->
-        <dependency>
-            <groupId>org.bytedeco</groupId>
-            <artifactId>javacv-platform</artifactId>
-            <version>1.5.10</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>org.bytedeco</groupId>
-                    <artifactId>opencv-platform</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.bytedeco</groupId>
-                    <artifactId>openblas-platform</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-
-
-
         <dependency>
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>
-            <version>3.8.1</version>
+            <version>4.13.2</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
-
 
     <build>
         <resources>
@@ -117,27 +115,16 @@
                 </includes>
                 <filtering>false</filtering>
             </resource>
-            <resource>
-                <directory>src/main/java</directory>
-                <includes>
-                    <include>**/*.*</include>
-                </includes>
-                <excludes>
-                    <exclude>**/*.java</exclude>
-                </excludes>
-                <filtering>false</filtering>
-            </resource>
         </resources>
-        <finalName>imtp-client</finalName>
+        <finalName>imtp-desktop</finalName>
         <plugins>
-
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.11.0</version>
                 <configuration>
-                    <source>${java.version}</source> <!-- depending on your project -->
-                    <target>${java.version}</target> <!-- depending on your project -->
+                    <source>${java.version}</source>
+                    <target>${java.version}</target>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>org.projectlombok</groupId>
@@ -156,117 +143,175 @@
                     <mainClass>org.imtp.desktop.MainApp</mainClass>
                 </configuration>
             </plugin>
-
-            <!-- 本地镜像打包           -->
-            <plugin>
-                <groupId>com.gluonhq</groupId>
-                <artifactId>gluonfx-maven-plugin</artifactId>
-                <version>${gluonfx.plugin.version}</version>
-                <configuration>
-                    <mainClass>org.imtp.desktop.MainApp</mainClass>
-                    <enableSWRendering>${enableSWRendering}</enableSWRendering>
-                    <attachList>
-                        <list>display</list>
-                        <list>lifecycle</list>
-                        <list>statusbar</list>
-                        <list>storage</list>
-                    </attachList>
-                    <nativeImageArgs>
-                        <nativeImageArg>-H:TraceClassInitialization=true</nativeImageArg>
-                        <nativeImageArg>--initialize-at-build-time=ch.qos.logback,org.slf4j.LoggerFactory,org.slf4j.helpers</nativeImageArg>
-                        <nativeImageArg>--trace-object-instantiation=java.io.FileDescriptor</nativeImageArg>
-                        <nativeImageArg>--initialize-at-run-time=io.netty</nativeImageArg>
-                    </nativeImageArgs>
-                    <reflectionList>
-                        <list>org.imtp.desktop.controller.LoginController</list>
-                        <list>org.imtp.desktop.controller.HomeController</list>
-                        <list>org.imtp.desktop.controller.UserSessionController</list>
-                        <list>org.imtp.desktop.controller.UserSessionItemController</list>
-                        <list>org.imtp.desktop.controller.ChatController</list>
-                        <list>org.imtp.desktop.controller.ChatItemController</list>
-                        <list>org.imtp.desktop.controller.UserFriendController</list>
-                        <list>org.imtp.desktop.controller.UserFriendItemController</list>
-                        <list>org.imtp.desktop.controller.UserFriendDetailsController</list>
-                        <list>org.imtp.desktop.controller.UserGroupController</list>
-                        <list>org.imtp.desktop.controller.UserGroupDetailsController</list>
-                        <list>org.imtp.desktop.controller.UserGroupItemController</list>
-                        <list>org.imtp.desktop.controller.ChatEmojiDialog</list>
-                        <list>org.imtp.desktop.controller.HeadClose</list>
-                        <list>com.sun.scenario.effect.impl.sw.java.JSWInvertMaskPeer</list>
-                        <list>com.sun.scenario.effect.impl.sw.java.JSWBlend_SRC_ATOPPeer</list>
-                    </reflectionList>
-                    <bundlesList>
-                        <list>com.sun.glass.ui.win</list>
-                    </bundlesList>
-                    <linkerArgs>${dump.link}</linkerArgs>
-                </configuration>
-            </plugin>
-
-
         </plugins>
-
     </build>
 
     <profiles>
-
         <profile>
             <id>win</id>
             <activation>
-                <activeByDefault>true</activeByDefault>
+                <os>
+                    <family>windows</family>
+                </os>
             </activation>
             <properties>
-                <dump.link>management_ext.lib,psapi.lib</dump.link>
-                <enableSWRendering>false</enableSWRendering>
-                <javacpp.platform>windows-x86_64</javacpp.platform>
+                <webrtc.classifier>windows-x86_64</webrtc.classifier>
+                <jpackage.type>app-image</jpackage.type>
+                <jpackage.icon>${project.basedir}/src/windows/assets/icon.ico</jpackage.icon>
             </properties>
-            <build>
-                <resources>
-                    <resource>
-                        <directory>${project.basedir}</directory>
-                        <targetPath>${project.build.directory}</targetPath>
-                        <includes>
-                            <include>src/windows/**</include>
-                        </includes>
-                    </resource>
-                    <resource>
-                        <directory>src/main/resources</directory>
-                        <targetPath>${project.build.directory}/gluonfx/x86_64-windows</targetPath>
-                        <includes>
-                            <include>config.properties</include>
-                        </includes>
-                    </resource>
-                </resources>
-            </build>
         </profile>
 
         <profile>
             <id>linux</id>
+            <activation>
+                <os>
+                    <family>unix</family>
+                    <name>!mac os x</name>
+                </os>
+            </activation>
             <properties>
-                <dump.link>missing_symbols_linux64.o</dump.link>
-                <enableSWRendering>true</enableSWRendering>
-                <javacpp.platform>linux-x86_64</javacpp.platform>
+                <webrtc.classifier>linux-x86_64</webrtc.classifier>
+                <jpackage.type>app-image</jpackage.type>
+                <jpackage.icon>${project.basedir}/src/linux/assets/icon.png</jpackage.icon>
             </properties>
+        </profile>
+
+        <profile>
+            <id>mac</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                </os>
+            </activation>
+            <properties>
+                <webrtc.classifier>macos-aarch64</webrtc.classifier>
+                <jpackage.type>app-image</jpackage.type>
+                <jpackage.icon>${project.basedir}/src/linux/assets/icon.png</jpackage.icon>
+            </properties>
+        </profile>
+
+        <!-- 使用 JDK 21 自带 jpackage 打包原生桌面安装包 / 免安装应用目录 -->
+        <!-- 用法：mvn clean package -pl desktop -Pjpackage (-Djpackage.type=exe 可打 Windows 安装包，需本机装 WiX) -->
+        <profile>
+            <id>jpackage</id>
             <build>
-                <resources>
-                    <resource>
-                        <directory>${project.basedir}</directory>
-                        <targetPath>${project.build.directory}</targetPath>
-                        <includes>
-                            <include>src/linux/**</include>
-                        </includes>
-                    </resource>
-                    <resource>
-                        <directory>src/main/resources</directory>
-                        <targetPath>${project.build.directory}/gluonfx/x86_64-linux</targetPath>
-                        <includes>
-                            <include>config.properties</include>
-                        </includes>
-                    </resource>
-                </resources>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-jar-plugin</artifactId>
+                        <version>3.4.2</version>
+                        <configuration>
+                            <archive>
+                                <manifest>
+                                    <mainClass>org.imtp.desktop.Launcher</mainClass>
+                                    <addClasspath>true</addClasspath>
+                                    <classpathPrefix>libs/</classpathPrefix>
+                                </manifest>
+                            </archive>
+                        </configuration>
+                    </plugin>
+
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <version>3.8.0</version>
+                        <executions>
+                            <execution>
+                                <id>copy-jpackage-libs</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>copy-dependencies</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/jpackage-input/libs</outputDirectory>
+                                    <includeScope>runtime</includeScope>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-resources-plugin</artifactId>
+                        <version>3.3.1</version>
+                        <executions>
+                            <execution>
+                                <id>copy-jpackage-main-jar</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>copy-resources</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/jpackage-input</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>${project.build.directory}</directory>
+                                            <includes>
+                                                <include>${project.build.finalName}.jar</include>
+                                            </includes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/src/main/resources</directory>
+                                            <includes>
+                                                <include>config.properties</include>
+                                            </includes>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.4.1</version>
+                        <executions>
+                            <execution>
+                                <id>run-jpackage</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>${java.home}/bin/jpackage</executable>
+                                    <arguments>
+                                        <argument>--type</argument>
+                                        <argument>${jpackage.type}</argument>
+                                        <argument>--name</argument>
+                                        <argument>${app.name}</argument>
+                                        <argument>--app-version</argument>
+                                        <argument>${app.version}</argument>
+                                        <argument>--vendor</argument>
+                                        <argument>${app.vendor}</argument>
+                                        <argument>--input</argument>
+                                        <argument>${project.build.directory}/jpackage-input</argument>
+                                        <argument>--dest</argument>
+                                        <argument>${project.build.directory}/dist</argument>
+                                        <argument>--main-jar</argument>
+                                        <argument>${project.build.finalName}.jar</argument>
+                                        <argument>--main-class</argument>
+                                        <argument>org.imtp.desktop.Launcher</argument>
+                                        <argument>--icon</argument>
+                                        <argument>${jpackage.icon}</argument>
+                                        <argument>--add-modules</argument>
+                                        <argument>java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.sql,java.xml,jdk.crypto.ec,jdk.unsupported</argument>
+                                        <argument>--jlink-options</argument>
+                                        <argument>--strip-debug --no-header-files --no-man-pages --compress=zip-6</argument>
+                                        <argument>--java-options</argument>
+                                        <argument>-Dfile.encoding=UTF-8</argument>
+                                        <argument>--java-options</argument>
+                                        <argument>-XX:+UseZGC</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
             </build>
         </profile>
 
-        <!--  jar方式运行JavaFx窗体      -->
+        <!-- Fat JAR 运行方式（备用） -->
         <profile>
             <id>jar</id>
             <build>
@@ -274,7 +319,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-shade-plugin</artifactId>
-                        <version>3.2.1</version>
+                        <version>3.5.3</version>
                         <executions>
                             <execution>
                                 <phase>package</phase>
@@ -287,13 +332,16 @@
                                         <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                             <mainClass>org.imtp.desktop.Launcher</mainClass>
                                         </transformer>
+                                        <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                                     </transformers>
                                     <filters>
                                         <filter>
                                             <artifact>*:*</artifact>
                                             <excludes>
                                                 <exclude>module-info.class</exclude>
-                                                <exclude>META-INF/versions/**</exclude>
+                                                <exclude>META-INF/*.SF</exclude>
+                                                <exclude>META-INF/*.DSA</exclude>
+                                                <exclude>META-INF/*.RSA</exclude>
                                             </excludes>
                                         </filter>
                                     </filters>
@@ -304,46 +352,5 @@
                 </plugins>
             </build>
         </profile>
-
-        <!--  jar方式运行命令行    -->
-        <profile>
-            <id>console</id>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-shade-plugin</artifactId>
-                        <version>3.2.1</version>
-                        <executions>
-                            <execution>
-                                <phase>package</phase>
-                                <goals>
-                                    <goal>shade</goal>
-                                </goals>
-                                <configuration>
-                                    <createDependencyReducedPom>false</createDependencyReducedPom>
-                                    <transformers>
-                                        <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                                            <mainClass>org.imtp.desktop.Client</mainClass>
-                                        </transformer>
-                                    </transformers>
-                                    <filters>
-                                        <filter>
-                                            <artifact>*:*</artifact>
-                                            <excludes>
-                                                <exclude>module-info.class</exclude>
-                                                <exclude>META-INF/versions/**</exclude>
-                                            </excludes>
-                                        </filter>
-                                    </filters>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-
     </profiles>
-
 </project>

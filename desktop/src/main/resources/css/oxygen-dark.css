@@ -1,0 +1,41 @@
+/* Oxygen 深空暗黑主题 Token（与 web-ui 保持统一） */
+.root {
+    -ox-bg-rail: #0B0E14;
+    -ox-bg-sidebar: #11151E;
+    -ox-bg-chat: #0E121A;
+    -ox-bg-header: #11151E;
+    -ox-bg-surface: #151B27;
+    -ox-bg-surface-hover: rgba(255, 255, 255, 0.055);
+    -ox-bg-surface-active: #1B2232;
+    -ox-bg-input: #171C28;
+    -ox-bg-composer: #151A26;
+    -ox-bg-pill: #1C2333;
+
+    -ox-border: rgba(255, 255, 255, 0.06);
+    -ox-border-strong: rgba(255, 255, 255, 0.13);
+
+    -ox-text-primary: #F1F5F9;
+    -ox-text-secondary: #94A3B8;
+    -ox-text-muted: #64748B;
+
+    -ox-accent: #5E6AD2;
+    -ox-accent-hover: #6E7BF2;
+    -ox-accent-soft: rgba(94, 106, 210, 0.22);
+    -ox-accent-text: #8F9AF8;
+
+    -ox-bubble-self-start: #5E6AD2;
+    -ox-bubble-self-end: #6D79E8;
+    -ox-bubble-self-text: #FFFFFF;
+    -ox-bubble-other-bg: #1B2232;
+    -ox-bubble-other-border: rgba(255, 255, 255, 0.07);
+    -ox-bubble-other-text: #F1F5F9;
+
+    -ox-quote-bg: rgba(255, 255, 255, 0.06);
+    -ox-time-pill-bg: rgba(255, 255, 255, 0.07);
+
+    -ox-danger: #F87171;
+    -ox-danger-soft: rgba(248, 113, 113, 0.16);
+    -ox-online: #22C55E;
+    -ox-connecting: #F59E0B;
+    -ox-offline: #F87171;
+}
