@@ -81,4 +81,10 @@ public class InternalController {
         return ResultGenerator.ok(messageId);
     }
 
+    @GetMapping("/conversation/maxSeq")
+    public Result<Long> conversationMaxSeq(@RequestParam(name = "conversationId") String conversationId){
+        Long maxSeq = userSocialService.findMaxSeq(conversationId);
+        return ResultGenerator.ok(maxSeq);
+    }
+
 }

@@ -1,78 +1,97 @@
 package org.imtp.server.handler;
 
-import io.netty.buffer.ByteBuf;
-import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.imtp.common.enums.MessageType;
+import org.imtp.common.enums.Command;
+import org.imtp.common.enums.DeliveryMethod;
 import org.imtp.common.packet.*;
-import org.imtp.common.packet.base.Header;
 import org.imtp.common.packet.base.Packet;
-import org.imtp.common.utils.CRC16Util;
 import org.imtp.common.utils.JsonUtil;
+import org.imtp.server.service.ChannelSessionManager;
 import org.springframework.stereotype.Component;
 
 /**
- * @Description
- * @Author ys
- * @Date 2024/9/7 20:14
+ * WebSocket 文本帧直接适配为内部强类型 Packet（无二进制编码/CRC16 折返）
  */
 @Slf4j
 @Component
 @ChannelHandler.Sharable
-public class WebSocketAdapterHandler extends AbstractHandler<WebSocketFrame> {
+public class WebSocketAdapterHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
 
     @Resource
-    private CommandHandler commandHandler;
+    private ChannelSessionManager sessionManager;
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, WebSocketFrame msg) {
-        if (msg instanceof TextWebSocketFrame textWebSocketFrame) {
-            String text = textWebSocketFrame.text();
-            WebSocketMessage webSocketMessage = JsonUtil.parseObject(text, WebSocketMessage.class);
-            Packet webSocketAdapterMessage = createWebSocketAdapterMessage(webSocketMessage);
-            Header header = webSocketAdapterMessage.getHeader();
-            header.setLength(webSocketAdapterMessage.getBodyLength());
-            ByteBuf byteBuf = Unpooled.buffer();
-            byte[] data;
-            short receiveVerify;
-            try {
-                webSocketAdapterMessage.encodeBodyAsByteBuf(byteBuf);
-                data = new byte[byteBuf.readableBytes()];
-                byteBuf.readBytes(data);
-                receiveVerify = CRC16Util.calculateCRC(data);
-            }finally {
-                byteBuf.release();
-            }
-            Packet packet = new CommandPacket(header, data, receiveVerify);
-            if (ctx.pipeline().get(CommandHandler.class) == null) {
-                ctx.pipeline().addLast(commandHandler).fireChannelRead(packet);
-            } else {
-                ctx.fireChannelRead(packet);
-            }
-        } else if (msg instanceof CloseWebSocketFrame) {
+        if (msg instanceof CloseWebSocketFrame) {
             ctx.close();
+            return;
+        }
+        if (!(msg instanceof TextWebSocketFrame textFrame)) {
+            return;
+        }
+        WebSocketMessage wsMsg = JsonUtil.parseObject(textFrame.text(), WebSocketMessage.class);
+        if (wsMsg == null || wsMsg.getCmd() == null) {
+            log.warn("Ignore invalid WebSocketMessage without cmd: {}", textFrame.text());
+            return;
+        }
+
+        Packet packet = toPacket(ctx, wsMsg);
+        if (packet != null) {
+            ctx.fireChannelRead(packet);
         }
     }
 
-    private Packet createWebSocketAdapterMessage(WebSocketMessage webSocketMessage) {
-        MessageType type = webSocketMessage.getType();
-        if (type.equals(MessageType.SIGNALING_PRE_OFFER)
-                || type.equals(MessageType.SIGNALING_OFFER)
-                || type.equals(MessageType.SIGNALING_ANSWER)
-                || type.equals(MessageType.SIGNALING_CANDIDATE)
-                || type.equals(MessageType.SIGNALING_BUSY)
-                || type.equals(MessageType.SIGNALING_CLOSE)) {
-            return new WebSocketAdapterSignalingMessage(webSocketMessage);
+    private Packet toPacket(ChannelHandlerContext ctx, WebSocketMessage wsMsg) {
+        Command cmd = wsMsg.getCmd();
+        return switch (cmd) {
+            case CHAT_MESSAGE -> {
+                long sender = resolveSender(ctx, wsMsg);
+                long receiver = wsMsg.getReceiver() != null ? wsMsg.getReceiver() : 0L;
+                long ackId = wsMsg.getAckId() != null ? wsMsg.getAckId() : 0L;
+                boolean isGroup = DeliveryMethod.GROUP.equals(wsMsg.getDeliveryMethod());
+                yield new ChatMessagePacket(
+                        wsMsg.getMsgType(),
+                        wsMsg.getContent(),
+                        wsMsg.getContentMetadata(),
+                        sender,
+                        receiver,
+                        ackId,
+                        isGroup
+                );
+            }
+            case SIGNALING -> {
+                long sender = resolveSender(ctx, wsMsg);
+                long receiver = wsMsg.getReceiver() != null ? wsMsg.getReceiver() : 0L;
+                boolean isGroup = DeliveryMethod.GROUP.equals(wsMsg.getDeliveryMethod());
+                yield new SignalingPacket(
+                        wsMsg.getSignalType(),
+                        wsMsg.getContent(),
+                        sender,
+                        receiver,
+                        isGroup
+                );
+            }
+            case HEARTBEAT_PING -> new HeartbeatPingMessage();
+            case HEARTBEAT_PONG -> new HeartbeatPongMessage();
+            default -> {
+                log.warn("Unsupported WebSocket command: {}", cmd);
+                yield null;
+            }
+        };
+    }
+
+    private long resolveSender(ChannelHandlerContext ctx, WebSocketMessage wsMsg) {
+        String loginUserId = sessionManager.getLoginUserId(ctx.channel());
+        if (loginUserId != null && !loginUserId.isBlank()) {
+            return Long.parseLong(loginUserId);
         }
-        if (type.equals(MessageType.HEARTBEAT_PING)|| type.equals(MessageType.HEARTBEAT_PONG)) {
-            return new WebSocketAdapterSystemMessage(webSocketMessage);
-        }
-        return new WebSocketAdapterMessage(webSocketMessage);
+        return wsMsg.getSender() != null ? wsMsg.getSender() : 0L;
     }
 }

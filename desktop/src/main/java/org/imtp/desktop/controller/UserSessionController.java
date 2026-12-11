@@ -14,11 +14,9 @@ import javafx.scene.layout.HBox;
 import lombok.extern.slf4j.Slf4j;
 import org.imtp.common.enums.DeliveryMethod;
 import org.imtp.common.enums.MessageType;
-import org.imtp.common.enums.MessageTypeV2;
-import org.imtp.common.packet.AbstractTextMessage;
-import org.imtp.common.packet.base.AbstractMessagePacket;
-import org.imtp.common.packet.base.MessagePacket;
+import org.imtp.common.packet.ChatMessagePacket;
 import org.imtp.common.packet.base.Packet;
+import org.imtp.common.utils.ConversationIdUtil;
 import org.imtp.common.packet.body.GroupUserInfo;
 import org.imtp.common.packet.body.UserFriendInfo;
 import org.imtp.common.packet.body.UserGroupInfo;
@@ -105,11 +103,11 @@ public class UserSessionController extends AbstractController{
         Packet packet = (Packet)object;
         SessionEntity sessionEntity = null;
         switch (packet.getHeader().getCmd()){
-            case MESSAGE_PACKET :
+            case CHAT_MESSAGE:
                 Long sender = packet.realSender();
                 sessionEntity = userSessionEntityMap.get(sender);
-                MessagePacket messagePacket = (MessagePacket) packet;
-                MessageTypeV2 messageType = messagePacket.getMessageType();
+                ChatMessagePacket messagePacket = (ChatMessagePacket) packet;
+                MessageType messageType = messagePacket.getMessageType();
                 if (sessionEntity == null){
                     sessionEntity = createUserSessionByPacket(messagePacket);
 
@@ -284,6 +282,8 @@ public class UserSessionController extends AbstractController{
         String url = loadImageUrl(userSessionInfo.getAvatar());
         sessionEntity.setAvatar(url);
         sessionEntity.setReceiverUserId(userSessionInfo.getReceiverUserId());
+        sessionEntity.setConversationId(userSessionInfo.getConversationId());
+        sessionEntity.setLocalSeq(userSessionInfo.getMaxSeq() != null ? userSessionInfo.getMaxSeq() : 0L);
         sessionEntity.setTimestamp(userSessionInfo.getLastMsgTime());
         sessionEntity.setLastMsgType(userSessionInfo.getLastMsgType());
         sessionEntity.setLastMsg(userSessionInfo.getLastMsgContent());
@@ -323,6 +323,8 @@ public class UserSessionController extends AbstractController{
         sessionEntity.setId(IdGen.genId());
         Long sender = packet.realSender();
         sessionEntity.setReceiverUserId(sender);
+        sessionEntity.setConversationId(ConversationIdUtil.of(packet.getSender(), packet.getReceiver(), packet.isGroup()));
+        sessionEntity.setLocalSeq(0L);
         if(packet.isGroup()){
             UserGroupInfo userGroupInfo = userGroupController.findUserGroupInfo(sender);
             sessionEntity.setName(userGroupInfo.getGroupName());
@@ -332,7 +334,6 @@ public class UserSessionController extends AbstractController{
             sessionEntity.setLastUserAvatar(loadImageUrl(groupUserInfo.getAvatar()));
             sessionEntity.setLastUserName(groupUserInfo.getNickname());
         }else {
-            sessionEntity.setReceiverUserId(sender);
             UserFriendInfo userFriendInfo = userFriendController.findUserFriendInfo(sender);
             sessionEntity.setName(userFriendInfo.getNickname());
             String url = loadImageUrl(userFriendInfo.getAvatar());

@@ -1,6 +1,5 @@
 package org.imtp.server.restclient;
 
-
 import org.imtp.common.packet.body.UserInfo;
 import org.imtp.common.packet.common.MessageDTO;
 import org.imtp.common.response.Result;
@@ -24,4 +23,6 @@ public interface ChatApi {
     @PostExchange("/message")
     Result<Long> message(@RequestBody MessageDTO messageDTO);
 
+    @GetExchange("/conversation/maxSeq")
+    Result<Long> conversationMaxSeq(@RequestParam(name = "conversationId") String conversationId);
 }

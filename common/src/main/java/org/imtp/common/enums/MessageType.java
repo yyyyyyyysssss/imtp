@@ -1,40 +1,38 @@
 package org.imtp.common.enums;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.Getter;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-import static org.imtp.common.enums.Command.*;
-
+/**
+ * 业务聊天消息内容类型（与协议层 Command 解耦，值与数据库 im_msg.type 一致）
+ */
 @Getter
 public enum MessageType {
 
-    TEXT_MESSAGE((int) Command.TEXT_MESSAGE.getCmdCode()),
-    VOICE_MESSAGE((int) Command.VOICE_MESSAGE.getCmdCode()),
-    MEME_MESSAGE((int) Command.MEME_MESSAGE.getCmdCode()),
-    IMAGE_MESSAGE((int) Command.IMAGE_MESSAGE.getCmdCode()),
-    VIDEO_MESSAGE((int) Command.VIDEO_MESSAGE.getCmdCode()),
-    FILE_MESSAGE((int) Command.FILE_MESSAGE.getCmdCode()),
-    VOICE_CALL_MESSAGE((int) Command.VOICE_CALL_MESSAGE.getCmdCode()),
-    VIDEO_CALL_MESSAGE((int) Command.VIDEO_CALL_MESSAGE.getCmdCode()),
-    SIGNALING_PRE_OFFER((int) Command.SIGNALING_PRE_OFFER.getCmdCode()),
-    SIGNALING_OFFER((int) Command.SIGNALING_OFFER.getCmdCode()),
-    SIGNALING_ANSWER((int) Command.SIGNALING_ANSWER.getCmdCode()),
-    SIGNALING_CANDIDATE((int) Command.SIGNALING_CANDIDATE.getCmdCode()),
-    SIGNALING_BUSY((int) Command.SIGNALING_BUSY.getCmdCode()),
-    SIGNALING_CLOSE((int) Command.SIGNALING_CLOSE.getCmdCode()),
-    HEARTBEAT_PING((int) Command.HEARTBEAT_PING.getCmdCode()),
-    HEARTBEAT_PONG((int) Command.HEARTBEAT_PONG.getCmdCode()),
-
+    TEXT(1, "文本"),
+    VOICE(2, "语音"),
+    MEME(3, "表情包"),
+    IMAGE(4, "图片"),
+    VIDEO(5, "视频"),
+    FILE(6, "文件"),
+    VOICE_CALL(7, "语音通话"),
+    VIDEO_CALL(8, "视频通话"),
     ;
+
     private final Integer value;
+    private final String desc;
 
-    private static final Map<Integer, MessageType> cacheMap = new HashMap<Integer, MessageType>();
+    private static final Map<Integer, MessageType> VALUE_MAP = Stream.of(values())
+            .collect(Collectors.toUnmodifiableMap(MessageType::getValue, v -> v));
 
-    MessageType(Integer value) {
+    MessageType(int value, String desc) {
         this.value = value;
+        this.desc = desc;
     }
 
     @JsonValue
@@ -42,18 +40,23 @@ public enum MessageType {
         return value;
     }
 
-    public static MessageType findMessageTypeByValue(Integer value){
-        MessageType type;
-        if ((type = cacheMap.get(value)) != null){
-            return type;
+    public byte getByteValue() {
+        return value.byteValue();
+    }
+
+    @JsonCreator
+    public static MessageType findByValue(Integer value) {
+        if (value == null) {
+            return null;
         }
-        MessageType[] values = MessageType.values();
-        for (MessageType messageType : values){
-            if(messageType.value.equals(value)){
-                cacheMap.put(value, messageType);
-                return messageType;
-            }
+        MessageType type = VALUE_MAP.get(value);
+        if (type == null) {
+            throw new IllegalArgumentException("Unknown MessageType value: " + value);
         }
-        throw new IllegalArgumentException("No such messageType: " + value);
+        return type;
+    }
+
+    public static MessageType findMessageTypeByValue(Integer value) {
+        return findByValue(value);
     }
 }

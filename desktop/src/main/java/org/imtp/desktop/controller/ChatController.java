@@ -36,8 +36,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.bytedeco.javacv.FFmpegFrameGrabber;
 import org.bytedeco.javacv.Frame;
 import org.bytedeco.javacv.Java2DFrameConverter;
-import org.imtp.common.enums.MessageTypeV2;
-import org.imtp.common.packet.base.AbstractMessagePacket;
 import org.imtp.common.packet.body.GroupUserInfo;
 import org.imtp.desktop.component.ChunkedUploader;
 import org.imtp.desktop.context.ClientContextHolder;
@@ -173,7 +171,7 @@ public class ChatController extends AbstractController {
             File file = fileChooser.showOpenDialog(chatVbox.getScene().getWindow());
             if (file != null){
                 String filePath = file.toURI().toString().replaceAll("%20"," ");
-                MessageTypeV2 messageType = messageTypeByPath(filePath);
+                MessageType messageType = messageTypeByPath(filePath);
                 sendMessage(filePath, messageType);
             }
         });
@@ -207,7 +205,7 @@ public class ChatController extends AbstractController {
                 if (n instanceof Text text) {
                     String msg;
                     if ((msg = text.getText()).startsWith("file:")) {
-                        MessageTypeV2 messageType = messageTypeByPath(msg);
+                        MessageType messageType = messageTypeByPath(msg);
                         sendMessage(msg, messageType);
                     } else {
                         sb.append(msg);
@@ -224,11 +222,11 @@ public class ChatController extends AbstractController {
                     } else {
                         String message = sb.toString();
                         if (!message.isEmpty()) {
-                            sendMessage(message, MessageTypeV2.TEXT);
+                            sendMessage(message, MessageType.TEXT);
                         }
 
                         String url = imageView.getImage().getUrl();
-                        sendMessage(url, MessageTypeV2.IMAGE);
+                        sendMessage(url, MessageType.IMAGE);
                         sb = new StringBuilder();
                     }
                 }
@@ -238,35 +236,32 @@ public class ChatController extends AbstractController {
             }
         }
         if (!sb.toString().isEmpty()) {
-            sendMessage(sb.toString(), MessageTypeV2.TEXT);
+            sendMessage(sb.toString(), MessageType.TEXT);
         }
         richTextArea.getActionFactory().newDocument().execute(new ActionEvent());
     }
 
-    private MessageTypeV2 messageTypeByPath(String path) {
+    private MessageType messageTypeByPath(String path) {
         String mediaType = mediaType(path);
         if (mediaType.startsWith("video/")) {
-            return MessageTypeV2.VIDEO;
+            return MessageType.VIDEO;
         } else if (mediaType.startsWith("image/")) {
-            return MessageTypeV2.IMAGE;
+            return MessageType.IMAGE;
         } else {
-            return MessageTypeV2.FILE;
+            return MessageType.FILE;
         }
     }
 
-    private void sendMessage(Object object, MessageTypeV2 messageType) {
+    private void sendMessage(Object object, MessageType messageType) {
         sessionEntity.setLastSendMsgUserId(ClientContextHolder.clientContext().id());
         ChatItemEntity selfChatItemEntity = ChatItemEntity.createSelfChatItemEntity();
         Long ackId = IdGen.genId();
+        boolean isGroup = !sessionEntity.getDeliveryMethod().equals(DeliveryMethod.SINGLE);
         Packet packet = null;
         switch (messageType) {
             case TEXT:
                 String message = (String) object;
-                if (sessionEntity.getDeliveryMethod().equals(DeliveryMethod.SINGLE)) {
-                    packet = new TextMessageV2(message, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId,false);
-                } else {
-                    packet = new TextMessageV2(message, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, true);
-                }
+                packet = new ChatMessagePacket(MessageType.TEXT, message, null, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, isGroup);
                 sessionEntity.setLastMsgType(messageType);
                 sessionEntity.setLastMsg(message);
                 selfChatItemEntity.setContent(message);
@@ -293,12 +288,7 @@ public class ChatController extends AbstractController {
                         })
                         .thenAccept(r -> {
                             log.info("upload completed; accessUrl: {}", r);
-                            Packet imagePacket;
-                            if (sessionEntity.getDeliveryMethod().equals(DeliveryMethod.SINGLE)) {
-                                imagePacket = new ImageMessageV2(r, imageMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, false);
-                            } else {
-                                imagePacket = new ImageMessageV2(r, imageMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, true);
-                            }
+                            Packet imagePacket = new ChatMessagePacket(MessageType.IMAGE, r, imageMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, isGroup);
                             selfChatItemEntity.messageStatusProperty().set(MessageStatus.SENT);
                             //发送消息
                             send(imagePacket);
@@ -356,12 +346,7 @@ public class ChatController extends AbstractController {
                                         .thenAccept(ru -> {
                                             log.info("thumbnailUrl: {} ",ru);
                                             videoMessageMetadata.setThumbnailUrl(ru);
-                                            Packet videoPacket;
-                                            if (sessionEntity.getDeliveryMethod().equals(DeliveryMethod.SINGLE)) {
-                                                videoPacket = new VideoMessageV2(r, videoMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, false);
-                                            } else {
-                                                videoPacket = new VideoMessageV2(r, videoMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, true);
-                                            }
+                                            Packet videoPacket = new ChatMessagePacket(MessageType.VIDEO, r, videoMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, isGroup);
                                             selfChatItemEntity.messageStatusProperty().set(MessageStatus.SENT);
                                             //发送消息
                                             send(videoPacket);
@@ -396,14 +381,9 @@ public class ChatController extends AbstractController {
                         })
                         .thenAccept(r -> {
                             log.info("upload completed; accessUrl: {}", r);
-                            Packet imagePacket;
-                            if (sessionEntity.getDeliveryMethod().equals(DeliveryMethod.SINGLE)) {
-                                imagePacket = new FileMessageV2(r, fileMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, false);
-                            } else {
-                                imagePacket = new FileMessageV2(r, fileMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, true);
-                            }
+                            Packet filePacket = new ChatMessagePacket(MessageType.FILE, r, fileMessageMetadata, ClientContextHolder.clientContext().id(), sessionEntity.getReceiverUserId(), ackId, isGroup);
                             //发送消息
-                            send(imagePacket);
+                            send(filePacket);
                         });
                 sessionEntity.setLastMsgType(messageType);
                 sessionEntity.setLastMsg(filePath);
@@ -446,65 +426,38 @@ public class ChatController extends AbstractController {
         }
         ChatItemEntity chatItemEntity = null;
         switch (packet.getHeader().getCmd()) {
-            case MESSAGE_PACKET:
-                AbstractMessagePacket messagePacket = (AbstractMessagePacket) packet;
-                MessageTypeV2 messageType = messagePacket.getMessageType();
-                chatItemEntity = new ChatItemEntity();
-                chatItemEntity.setMessageType(messageType);
-                chatItemEntity.setMessageMetadata(messagePacket.getContentMetadata());
-                switch (messageType){
-                    case TEXT :
-                        TextMessageV2 textMessage = (TextMessageV2) messagePacket;
-                        chatItemEntity.setContent(textMessage.getText());
-                        break;
-                    case IMAGE:
-                        ImageMessageV2 imageMessage = (ImageMessageV2) messagePacket;
-                        chatItemEntity.setContent(imageMessage.getUrl());
-                        break;
-                    case VIDEO:
-                        VideoMessageV2 videoMessage =  (VideoMessageV2) messagePacket;
-                        chatItemEntity.setContent(videoMessage.getUrl());
-                        break;
-                    case VOICE:
-                        VoiceMessageV2 voiceMessage = (VoiceMessageV2) messagePacket;
-                        chatItemEntity.setContent(voiceMessage.getUrl());
-                        break;
-                    case FILE:
-                        FileMessageV2 fileMessage = (FileMessageV2) messagePacket;
-                        chatItemEntity.setContent(fileMessage.getUrl());
-                        break;
+            case CHAT_MESSAGE:
+                ChatMessagePacket messagePacket = (ChatMessagePacket) packet;
+                long incomingSeq = messagePacket.getSeq();
+                if (incomingSeq > 0 && sessionEntity.getLocalSeq() != null && incomingSeq <= sessionEntity.getLocalSeq()) {
+                    return;
                 }
-                break;
-            case TEXT_MESSAGE:
-                TextMessage textMessage = (TextMessage) packet;
                 chatItemEntity = new ChatItemEntity();
-                chatItemEntity.setContent(textMessage.getMessage());
-                break;
-            case IMAGE_MESSAGE:
-                ImageMessage imageMessage = (ImageMessage) packet;
-                chatItemEntity = new ChatItemEntity();
-                chatItemEntity.setContent(imageMessage.getUrl());
-                chatItemEntity.setMessageMetadata(imageMessage.getContentMetadata());
-                break;
-            case VIDEO_MESSAGE:
-                VideoMessage videoMessage = (VideoMessage) packet;
-                chatItemEntity = new ChatItemEntity();
-                chatItemEntity.setContent(videoMessage.getUrl());
-                chatItemEntity.setMessageMetadata(videoMessage.getContentMetadata());
-                break;
-            case FILE_MESSAGE:
-                FileMessage fileMessage = (FileMessage) packet;
-                chatItemEntity = new ChatItemEntity();
-                chatItemEntity.setContent(fileMessage.getUrl());
-                chatItemEntity.setMessageMetadata(fileMessage.getContentMetadata());
+                chatItemEntity.setId(messagePacket.getMsgId() > 0 ? messagePacket.getMsgId() : IdGen.genId());
+                chatItemEntity.setSeq(incomingSeq);
+                chatItemEntity.setMessageType(messagePacket.getMessageType());
+                chatItemEntity.setMessageMetadata(messagePacket.getContentMetadata());
+                chatItemEntity.setContent(messagePacket.getContent());
+                sessionEntity.advanceLocalSeq(incomingSeq);
                 break;
             case MSG_RES:
                 MessageStateResponse messageStateResponse = (MessageStateResponse) packet;
                 ChatItemEntity cie = ackChatItemEntityMap.get(messageStateResponse.getAckId());
                 if (cie != null) {
+                    if (messageStateResponse.getMsgId() != null && messageStateResponse.getMsgId() > 0) {
+                        cie.setId(messageStateResponse.getMsgId());
+                    }
+                    if (messageStateResponse.getSeq() != null && messageStateResponse.getSeq() > 0) {
+                        cie.setSeq(messageStateResponse.getSeq());
+                        sessionEntity.advanceLocalSeq(messageStateResponse.getSeq());
+                    }
                     switch (messageStateResponse.getState()) {
                         case DELIVERED:
-                            log.info("{},{}", messageStateResponse.getState(), messageStateResponse.getAckId());
+                            log.info("{},ackId={},msgId={},seq={}",
+                                    messageStateResponse.getState(),
+                                    messageStateResponse.getAckId(),
+                                    messageStateResponse.getMsgId(),
+                                    messageStateResponse.getSeq());
                             cie.imageStatusIconProperty().set(null);
                             ackChatItemEntityMap.remove(messageStateResponse.getAckId());
                             RetryTask retryTask = retryTaskMap.get(messageStateResponse.getAckId());

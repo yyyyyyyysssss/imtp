@@ -5,9 +5,7 @@ import org.imtp.common.enums.Command;
 import org.imtp.common.packet.base.Header;
 
 /**
- * @Description
- * @Author ys
- * @Date 2025/3/12 16:34
+ * 心跳响应（Command.HEARTBEAT_PONG = -127）
  */
 public class HeartbeatPongMessage extends AbstractSystemMessage {
 
@@ -20,12 +18,11 @@ public class HeartbeatPongMessage extends AbstractSystemMessage {
     }
 
     @Override
-    public void encodeBodyAsByteBuf0(ByteBuf byteBuf) {
-
+    protected void encodeTail(ByteBuf byteBuf) {
     }
 
     @Override
-    public int getBodyLength0() {
+    protected int getTailLength() {
         return 0;
     }
 }

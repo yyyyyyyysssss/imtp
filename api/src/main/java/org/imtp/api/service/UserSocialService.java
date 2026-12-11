@@ -30,4 +30,8 @@ public interface UserSocialService {
 
     Boolean deleteMessage(String messageId);
 
+    Long findMaxSeq(String conversationId);
+
+    List<MessageInfo> syncMessages(String conversationId, Long afterSeq, Integer limit);
+
 }

@@ -5,95 +5,75 @@ import io.netty.buffer.ByteBuf;
 import lombok.Getter;
 import lombok.Setter;
 import org.imtp.common.enums.Command;
-import org.imtp.common.enums.MessageType;
 import org.imtp.common.utils.CRC16Util;
 
 /**
- * @Description
- * @Author ys
- * @Date 2023/4/2 13:49
+ * IMTP 协议帧基类：单遍编码 + 零拷贝 CRC16 计算
  */
 @Getter
 @Setter
-public abstract class Packet{
+public abstract class Packet {
 
     protected Header header;
 
-    //数据校验位占2个字节
+    /** 数据校验位（CRC-16-CCITT，2 字节，仅校验 Body） */
     protected short verify;
 
-    public Packet(){}
-
-    public Packet(long sender, long receiver, Command command,boolean groupFlag){
-        this(new Header(sender,receiver,command,groupFlag));
+    public Packet() {
     }
 
-    public Packet(long sender, long receiver, Command command){
-        this(new Header(sender,receiver,command,false));
+    public Packet(long sender, long receiver, Command command, boolean groupFlag) {
+        this(new Header(sender, receiver, command, groupFlag));
     }
 
-    public Packet(Header header){
+    public Packet(long sender, long receiver, Command command) {
+        this(new Header(sender, receiver, command, false));
+    }
+
+    public Packet(Header header) {
         this.header = header;
     }
 
     public void encodeAsByteBuf(ByteBuf byteBuf) {
-        int bodyLength = this.getBodyLength();
-        this.header.setLength(bodyLength);
-        //编码消息头
+        int headerStart = byteBuf.writerIndex();
+        this.header.setLength(0);
         this.header.encodeAsByteBuf(byteBuf);
-        //编码消息体
+
+        int bodyStart = byteBuf.writerIndex();
         encodeBodyAsByteBuf(byteBuf);
-        //标记读写索引
-        byteBuf.markReaderIndex();
-        byteBuf.skipBytes(Header.headLength());
-        //读取数据进行校验
-        byte[] data = new byte[this.header.getLength()];
-        byteBuf.readBytes(data);
-        //还原读写索引
-        byteBuf.resetReaderIndex();
-        //数据校验码
-        this.verify = CRC16Util.calculateCRC(data);
-        //写入数据校验位
-        byteBuf.writeShort(verify);
+        int bodyLength = byteBuf.writerIndex() - bodyStart;
+
+        this.header.setLength(bodyLength);
+        byteBuf.setInt(headerStart + Header.LENGTH_FIELD_OFFSET, bodyLength);
+
+        this.verify = CRC16Util.calculateCRC(byteBuf, bodyStart, bodyLength);
+        byteBuf.writeShort(this.verify);
     }
 
     public abstract void encodeBodyAsByteBuf(ByteBuf byteBuf);
 
-    public abstract int getBodyLength();
-
-
     @JsonIgnore
-    public boolean isGroup(){
-
-        return this.header.isGroupFlag();
+    public boolean isGroup() {
+        return this.header != null && this.header.isGroupFlag();
     }
 
     @JsonIgnore
-    public Long getSender(){
-
-        return this.header.getSender();
+    public Long getSender() {
+        return this.header != null ? this.header.getSender() : null;
     }
 
     @JsonIgnore
-    public Long getReceiver(){
-
-        return this.header.getReceiver();
+    public Long getReceiver() {
+        return this.header != null ? this.header.getReceiver() : null;
     }
 
     @JsonIgnore
-    public Command getCommand(){
-
-        return this.header.getCmd();
+    public Command getCommand() {
+        return this.header != null ? this.header.getCmd() : null;
     }
 
     @JsonIgnore
-    public Long realSender(){
+    public Long realSender() {
         return this.isGroup() ? this.getReceiver() : this.getSender();
-    }
-
-    @JsonIgnore
-    public MessageType messageType(){
-
-        return MessageType.findMessageTypeByValue((int) this.header.getCmd().getCmdCode());
     }
 }

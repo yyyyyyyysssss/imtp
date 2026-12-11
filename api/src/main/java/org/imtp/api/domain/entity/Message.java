@@ -33,6 +33,12 @@ public class Message {
     @TableField("receiver_user_id")
     private Long receiverUserId;
 
+    @TableField("conversation_id")
+    private String conversationId;
+
+    @TableField("seq")
+    private Long seq;
+
     @TableField("type")
     private Integer type;
 

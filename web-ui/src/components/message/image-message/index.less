@@ -1,10 +1,17 @@
-.image-message {
-    box-shadow: rgba(149, 157, 165, 0.1) 0px 0px 10px;
+.image-message-box {
     border-radius: 6px;
-    max-width: 200px;
-    height: auto;
+    overflow: hidden;
+    background-color: #f0f0f0;
+    line-height: 0;
+    box-shadow: rgba(149, 157, 165, 0.1) 0px 0px 10px;
 }
 
-.ant-image-preview-mask{
-    -webkit-app-region: no-drag; //electron 不可拖动
+.image-message {
+    border-radius: 6px;
+    object-fit: cover;
+    display: block;
+}
+
+.ant-image-preview-mask {
+    -webkit-app-region: no-drag; // electron 不可拖动
 }

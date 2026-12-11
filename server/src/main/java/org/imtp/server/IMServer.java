@@ -14,6 +14,7 @@ import org.imtp.common.enums.ServerModel;
 import org.imtp.common.utils.JsonUtil;
 import org.imtp.server.config.ServiceRegister;
 import org.imtp.server.handler.AuthenticationHandler;
+import org.imtp.server.handler.PacketDispatchHandler;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -21,9 +22,7 @@ import org.springframework.stereotype.Component;
 import java.util.UUID;
 
 /**
- * @Description
- * @Author ys
- * @Date 2024/4/28 9:34
+ * 原始 TCP IMTP 协议接入服务
  */
 @Component
 @Slf4j
@@ -33,15 +32,18 @@ public class IMServer implements SmartLifecycle {
     private AuthenticationHandler authenticationHandler;
 
     @Resource
+    private PacketDispatchHandler packetDispatchHandler;
+
+    @Resource
     private ServerProperties serverProperties;
 
     private EventLoopGroup bossEventLoopGroup;
     private EventLoopGroup workEventLoopGroup;
     private ChannelFuture channelFuture;
-
-    private boolean isRunning = false;
+    private volatile boolean isRunning = false;
 
     private ServiceRegister serviceRegister;
+
     @Autowired(required = false)
     public void setServiceRegister(ServiceRegister serviceRegister) {
         this.serviceRegister = serviceRegister;
@@ -49,65 +51,69 @@ public class IMServer implements SmartLifecycle {
 
     @Override
     public void start() {
-        bossEventLoopGroup=new NioEventLoopGroup(2);
-        workEventLoopGroup=new NioEventLoopGroup(8);
+        bossEventLoopGroup = new NioEventLoopGroup(2);
+        workEventLoopGroup = new NioEventLoopGroup(8);
         try {
-            ServerBootstrap serverBootstrap=new ServerBootstrap();
-            serverBootstrap.group(bossEventLoopGroup,workEventLoopGroup)
+            ServerBootstrap serverBootstrap = new ServerBootstrap();
+            serverBootstrap.group(bossEventLoopGroup, workEventLoopGroup)
                     .channel(NioServerSocketChannel.class)
-                    .option(ChannelOption.SO_BACKLOG,1024) //请求线程满时，用于临时存放完成三次握手的请求队列大小
-                    .option(ChannelOption.SO_KEEPALIVE,true) // 长连接
-                    .option(ChannelOption.TCP_NODELAY,true)  //数据立即发送，不会等待缓冲区填满或延迟定时器到期
+                    .option(ChannelOption.SO_BACKLOG, 1024)
+                    .childOption(ChannelOption.SO_KEEPALIVE, true)
+                    .childOption(ChannelOption.TCP_NODELAY, true)
                     .childHandler(new ChannelInitializer<SocketChannel>() {
                         @Override
                         protected void initChannel(SocketChannel socketChannel) {
                             ChannelPipeline pipeline = socketChannel.pipeline();
-                            //解码
-                            pipeline.addLast(new IMTPDecoder());
-                            //编码
-                            pipeline.addLast(new IMTPEncoder());
-                            //身份认证
-                            pipeline.addLast(authenticationHandler);
-                            //心跳检测
-                            pipeline.addLast(new IdleStateHandler(120,60,0));
+                            pipeline.addLast("decoder", new IMTPDecoder());
+                            pipeline.addLast("encoder", new IMTPEncoder());
+                            pipeline.addLast("idle", new IdleStateHandler(120, 60, 0));
+                            pipeline.addLast("auth", authenticationHandler);
+                            pipeline.addLast("dispatch", packetDispatchHandler);
                         }
                     });
             channelFuture = serverBootstrap.bind(serverProperties.getHost(), serverProperties.getPort()).sync();
-            channelFuture.addListener((ChannelFutureListener) channelFuture -> {
-                if (channelFuture.isSuccess()){
+            channelFuture.addListener((ChannelFutureListener) future -> {
+                if (future.isSuccess()) {
                     isRunning = true;
-                    log.info("IMServer started on port {}",serverProperties.getPort());
-                    //集群模式将服务器信息注册
-                    if (ServerModel.CLUSTER.equals(serverProperties.getConfiguration().getModel())){
+                    log.info("IMServer started on {}:{}", serverProperties.getHost(), serverProperties.getPort());
+                    if (ServerModel.CLUSTER.equals(serverProperties.getConfiguration().getModel())
+                            && serviceRegister != null) {
                         String id = serverProperties.getConfiguration().getId();
-                        if (id == null){
-                            id = UUID.randomUUID().toString().replace("-","");
+                        if (id == null) {
+                            id = UUID.randomUUID().toString().replace("-", "");
                             serverProperties.getConfiguration().setId(id);
                         }
-                        serviceRegister.register(id,JsonUtil.toJSONString(serverProperties));
+                        serviceRegister.register(id, JsonUtil.toJSONString(serverProperties));
                     }
-                }else {
+                } else {
                     isRunning = false;
                 }
             });
-        }catch (Exception e){
-            log.error("IMServer: ",e);
+        } catch (Exception e) {
+            log.error("IMServer start error", e);
             stop();
         }
     }
 
     @Override
-    public void stop(){
+    public void stop() {
         log.info("Stopping IMServer");
         try {
-            bossEventLoopGroup.shutdownGracefully().sync();
-            workEventLoopGroup.shutdownGracefully().sync();
-            channelFuture.channel().closeFuture().sync();
-        } catch (InterruptedException e) {
-            log.error("Stop IMServer error: ",e);
+            if (channelFuture != null && channelFuture.channel() != null) {
+                channelFuture.channel().close().syncUninterruptibly();
+            }
+            if (bossEventLoopGroup != null) {
+                bossEventLoopGroup.shutdownGracefully().syncUninterruptibly();
+            }
+            if (workEventLoopGroup != null) {
+                workEventLoopGroup.shutdownGracefully().syncUninterruptibly();
+            }
+        } catch (Exception e) {
+            log.error("Stop IMServer error", e);
+        } finally {
+            isRunning = false;
+            log.info("Stopped IMServer");
         }
-        isRunning = false;
-        log.info("Stopped IMServer");
     }
 
     @Override
@@ -119,5 +125,4 @@ public class IMServer implements SmartLifecycle {
     public int getPhase() {
         return 0;
     }
-
 }

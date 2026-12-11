@@ -9,47 +9,46 @@ import org.imtp.common.packet.body.UserInfo;
 import org.imtp.common.utils.JsonUtil;
 
 /**
- * @Description
- * @Author ys
- * @Date 2024/9/11 13:24
+ * 鉴权响应（Command.AUTHORIZATION_RES = -120）
  */
 public class AuthenticationResponse extends AbstractSystemMessage {
 
     private boolean authenticated;
-
     private UserInfo userInfo;
 
-    public AuthenticationResponse(boolean authorized) {
-        this(authorized,null);
+    public AuthenticationResponse() {
+        super();
     }
 
-    public AuthenticationResponse(boolean authorized,UserInfo userInfo) {
+    public AuthenticationResponse(boolean authorized) {
+        this(authorized, null);
+    }
+
+    public AuthenticationResponse(boolean authorized, UserInfo userInfo) {
         super(0, 0, Command.AUTHORIZATION_RES);
         this.authenticated = authorized;
         this.userInfo = userInfo;
-        if(userInfo != null){
+        if (userInfo != null) {
             this.text = JsonUtil.toJSONString(userInfo);
         }
     }
 
     public AuthenticationResponse(ByteBuf byteBuf, Header header) {
         super(byteBuf, header);
-        if(!StringUtil.isNullOrEmpty(this.text)){
+        if (!StringUtil.isNullOrEmpty(this.text)) {
             this.userInfo = JsonUtil.parseObject(this.text, UserInfo.class);
         }
-        byte b = byteBuf.readByte();
-        this.authenticated = b == 1;
+        this.authenticated = byteBuf.readByte() == 1;
     }
 
-
     @Override
-    public void encodeBodyAsByteBuf0(ByteBuf byteBuf) {
+    protected void encodeTail(ByteBuf byteBuf) {
         byteBuf.writeByte(authenticated ? 1 : 0);
     }
 
     @Override
     @JsonIgnore
-    public int getBodyLength0() {
+    protected int getTailLength() {
         return 1;
     }
 
@@ -61,11 +60,11 @@ public class AuthenticationResponse extends AbstractSystemMessage {
         this.authenticated = authenticated;
     }
 
-    public void setUserInfo(UserInfo userInfo) {
-        this.userInfo = userInfo;
-    }
-
     public UserInfo getUserInfo() {
         return userInfo;
+    }
+
+    public void setUserInfo(UserInfo userInfo) {
+        this.userInfo = userInfo;
     }
 }

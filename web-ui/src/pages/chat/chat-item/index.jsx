@@ -1,188 +1,174 @@
 import { Flex, Layout } from "antd";
-import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { AutoSizer, CellMeasurer, CellMeasurerCache, List as VirtualizedList } from 'react-virtualized';
 import { fetchMessageByUserSessionId } from '../../../api/ApiService';
 import ChatItemFooter from '../../../components/chat-item-footer';
-import Message from '../../../components/message';
-import { HomeContext, useWebSocket } from '../../../context';
-import { loadMessage, scrollToBottom } from '../../../redux/slices/chatSlice';
+import MessageList from '../../../components/message-list';
+import { DEFAULT_FIRST_ITEM_INDEX, loadMessage } from '../../../redux/slices/chatSlice';
 import './index.less';
 import ChatItemRightClickMenu from "../../../components/chat-item-right-click-menu";
 import ChatItemContentFooter from "../../../components/chat-item-content-footer";
 
 const { Content } = Layout;
+const PAGE_SIZE = 20;
 
 const ChatItem = React.memo(({ sessionId }) => {
+    const userInfo = useSelector((state) => state.chat.userInfo) || {};
+    const session = useSelector((state) => state.chat.entities.sessions[sessionId]);
+    const dispatch = useDispatch();
 
-    const { dimensions } = useContext(HomeContext)
+    const prevMsgId = session?.prevMsgId;
+    const messages = session?.messages || [];
+    const firstItemIndex = session?.firstItemIndex ?? DEFAULT_FIRST_ITEM_INDEX;
+    const hasMore = session?.hasMore !== undefined ? session.hasMore : true;
+    const messageInit = Boolean(session?.messageInit);
 
-    // 当窗口大小改变时 清除消息高度缓存
-    useEffect(() => {
-        cache.current?.clearAll()
-    }, [dimensions])
-
-    const { socket } = useWebSocket();
-    const socketRef = useRef();
-    useEffect(() => {
-        socketRef.current = socket;
-    }, [socket]);
-    //用户信息
-    const userInfo = useSelector(state => state.chat.userInfo) || {}
-    //当前会话
-    const session = useSelector(state => state.chat.entities.sessions[sessionId])
-    //会话关联的消息
-    const { prevMsgId, scrollToIndex, messages } = session
-
-    const dispatch = useDispatch()
-
-    const listRef = useRef()
-
-    // 无限滚动开关
-    const [infiniteRollSwitch, setInfIniteRollSwitch] = useState(false)
+    const loadingMoreRef = useRef(false);
+    const [loadingMore, setLoadingMore] = useState(false);
 
     const [contentFooter, setContentFooter] = useState({
         height: 0,
         attr: null
-    })
+    });
 
-    //初始加载数据
+    // 初始加载会话历史消息
     useEffect(() => {
+        if (!session || session.messageInit) {
+            return;
+        }
+        let cancelled = false;
         const fetchData = async () => {
-            const data = await fetchMessageByUserSessionId(sessionId)
-            const messageList = data.list
-            const newMessageList = messageList.map(item => {
-                item.self = userInfo.id === item.senderUserId
-                return item
-            })
-            dispatch(loadMessage({ sessionId: sessionId, messages: newMessageList, more: false }))
-            setInfIniteRollSwitch(true)
+            try {
+                const data = await fetchMessageByUserSessionId(sessionId, null, 1, PAGE_SIZE);
+                if (cancelled) {
+                    return;
+                }
+                const messageList = data?.list || [];
+                const total = Number(data?.total || 0);
+                const nextHasMore =
+                    total > 0
+                        ? total > messageList.length
+                        : messageList.length >= PAGE_SIZE;
+                const newMessageList = messageList.map((item) => ({
+                    ...item,
+                    self: String(userInfo.id) === String(item.senderUserId)
+                }));
+                dispatch(
+                    loadMessage({
+                        sessionId,
+                        messages: newMessageList,
+                        more: false,
+                        hasMore: nextHasMore
+                    })
+                );
+            } catch (err) {
+                console.error('[ChatItem] initial message load failed:', err);
+            }
+        };
+        fetchData();
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sessionId]);
+
+    // 向上滚动加载更早的历史消息（带并发互斥锁与 hasMore 守卫）
+    const loadMoreData = useCallback(async () => {
+        if (loadingMoreRef.current || !hasMore || !prevMsgId) {
+            return;
         }
-        if (session.messageInit === undefined || session.messageInit === false) {
-            fetchData()
-        } else {
-            dispatch(scrollToBottom({ sessionId: sessionId }))
-            setInfIniteRollSwitch(true)
+        loadingMoreRef.current = true;
+        setLoadingMore(true);
+        try {
+            const data = await fetchMessageByUserSessionId(sessionId, prevMsgId, 1, PAGE_SIZE);
+            const messageList = data?.list || [];
+            const total = Number(data?.total || 0);
+            const nextHasMore =
+                total > 0
+                    ? total > messageList.length
+                    : messageList.length >= PAGE_SIZE;
+            const newMessageList = messageList.map((item) => ({
+                ...item,
+                self: String(userInfo.id) === String(item.senderUserId)
+            }));
+            dispatch(
+                loadMessage({
+                    sessionId,
+                    messages: newMessageList,
+                    more: true,
+                    hasMore: nextHasMore
+                })
+            );
+        } catch (err) {
+            console.error('[ChatItem] loadMoreData failed:', err);
+        } finally {
+            loadingMoreRef.current = false;
+            setLoadingMore(false);
         }
-        // eslint-disable-next-line
-    }, [])
-
-    const cache = React.useRef(
-        new CellMeasurerCache({
-            fixedWidth: true
-        })
-    )
-
-    //聊天内容显示
-    const rowRenderer = useCallback(({ index, key, parent, style }) => {
-        const item = messages[index]
-        return (
-            <CellMeasurer
-                key={key}
-                cache={cache.current}
-                columnCount={1}
-                columnIndex={0}
-                rowIndex={index}
-                parent={parent}
-            >
-                {({ registerChild }) => (
-                    <div ref={registerChild} key={item} className='chat-item' style={style}>
-                        {item ? <Message onContextMenu={(event) => handleContextMenu(event, item, index)} key={item} messageId={item} /> : <></>}
-                    </div>
-                )}
-
-            </CellMeasurer>
-        );
-    }, [messages]);
-
+    }, [dispatch, hasMore, prevMsgId, sessionId, userInfo.id]);
 
     // 右键菜单
     const [rightMenu, setRightMenu] = useState({
         visible: false,
         x: 0,
         y: 0,
-        messageId: null
-    })
-    const handleContextMenu = (event, messageId, index) => {
-        // 阻止默认的右键菜单
-        event.preventDefault()
-        const { clientX, clientY } = event
+        messageId: null,
+        index: null
+    });
+
+    const handleContextMenu = useCallback((event, messageId, index) => {
+        event.preventDefault();
+        const { clientX, clientY } = event;
         setRightMenu({
             visible: true,
             x: clientX,
             y: clientY,
-            messageId: messageId,
-            index: index
-        })
-    }
+            messageId,
+            index
+        });
+    }, []);
 
-    const handleRightMenuClose = () => {
+    const handleRightMenuClose = useCallback(() => {
         setRightMenu({
             visible: false,
             x: 0,
             y: 0,
             messageId: null,
             index: null
-        })
-    }
+        });
+    }, []);
 
-    const handleBeforeRightMenu = () => {
-        setInfIniteRollSwitch(false)
+    const handleBeforeRightMenu = useCallback(() => {
         setRightMenu({
             visible: false,
             x: 0,
             y: 0,
             messageId: null,
             index: null
-        })
-    }
+        });
+    }, []);
 
-    const handleAfterRightMenu = (cleared = false) => {
-        if (cleared) {
-            cache.current.clearAll()
-        }
-        requestAnimationFrame(() => {
-            setTimeout(() => {
-                setInfIniteRollSwitch(true)
-            }, 500)
-        })
-
-    }
-
-    // 加载更多数据
-    const loadMoreData = () => {
-        fetchMessageByUserSessionId(sessionId, prevMsgId)
-            .then(
-                data => {
-                    const messageList = data.list
-                    const newMessageList = messageList.map(item => {
-                        item.self = userInfo.id === item.senderUserId
-                        return item
-                    })
-                    dispatch(loadMessage({ sessionId: sessionId, messages: newMessageList, more: true }))
-                }
-            )
-    }
-
-    const handleOnScroll = ({ scrollTop }) => {
-        if (scrollTop === 0 && infiniteRollSwitch === true) {
-            loadMoreData()
-        }
-    }
+    const handleAfterRightMenu = useCallback(() => {
+        // react-virtuoso 自动通过 ResizeObserver 重排，无需清除高度缓存
+    }, []);
 
     const openContentFooter = useCallback((attr, footerHeight = 64) => {
         setContentFooter({
             height: footerHeight,
-            attr: attr
-        })
-    }, [])
+            attr
+        });
+    }, []);
 
     const closeContentFooter = useCallback(() => {
         setContentFooter({
             height: 0,
             attr: null
-        })
-    }, [])
+        });
+    }, []);
+
+    if (!session) {
+        return null;
+    }
 
     return (
         <>
@@ -190,32 +176,28 @@ const ChatItem = React.memo(({ sessionId }) => {
                 <Content style={{ height: '100%' }}>
                     <Layout style={{ height: '100%' }}>
                         {/* 聊天内容展示 */}
-                        <Content onContextMenu={(event) => event.preventDefault()} className='content-chat' style={{ height: '62%' }}>
-                            <Flex flex={1} style={{ height: '100%' }} vertical>
-                                <AutoSizer>
-                                    {({ height, width }) =>
-                                    (
-                                        <VirtualizedList
-                                            ref={listRef}
-                                            className='content-chat-list'
-                                            width={width}
-                                            height={height - contentFooter.height}
-                                            rowCount={messages?.length || 0}
-                                            rowHeight={cache.current.rowHeight}
-                                            deferredMeasurementCache={cache.current}
-                                            rowRenderer={rowRenderer}
-                                            scrollToIndex={scrollToIndex}
-                                            onScroll={handleOnScroll}
-                                        />
-                                    )}
-                                </AutoSizer>
+                        <Content
+                            onContextMenu={(event) => event.preventDefault()}
+                            className="content-chat"
+                            style={{ height: '62%' }}
+                        >
+                            <Flex flex={1} style={{ height: '100%', minHeight: 0 }} vertical>
+                                <MessageList
+                                    messages={messages}
+                                    firstItemIndex={firstItemIndex}
+                                    hasMore={hasMore}
+                                    loadingMore={loadingMore}
+                                    ready={messageInit}
+                                    onLoadMore={loadMoreData}
+                                    onMessageContextMenu={handleContextMenu}
+                                />
                                 {contentFooter.height > 0 && (
                                     <div
                                         style={{
                                             height: contentFooter.height,
+                                            flexShrink: 0,
                                             boxShadow: '0 -5px 10px rgba(0, 0, 0, 0.06)',
-                                            textAlign: 'center',
-                                            marginTop: 'auto',
+                                            textAlign: 'center'
                                         }}
                                     >
                                         <ChatItemContentFooter
@@ -251,6 +233,6 @@ const ChatItem = React.memo(({ sessionId }) => {
             </div>
         </>
     );
-})
+});
 
 export default ChatItem;

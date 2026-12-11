@@ -1,21 +1,32 @@
+export const Command = Object.freeze({
+    AUTHORIZATION_REQ: 120,
+    AUTHORIZATION_RES: -120,
+    CHAT_MESSAGE: 32,
+    SIGNALING: 33,
+    SYSTEM_NOTIFY: 34,
+    MSG_RES: -1,
+    HEARTBEAT_PING: 127,
+    HEARTBEAT_PONG: -127
+})
+
+export const SignalingType = Object.freeze({
+    PRE_OFFER: 1,
+    OFFER: 2,
+    ANSWER: 3,
+    CANDIDATE: 4,
+    BUSY: 5,
+    CLOSE: 6
+})
+
 export const MessageType = Object.freeze({
-    COMMON_RESPONSE: -1,
     TEXT_MESSAGE: 1,
     VOICE_MESSAGE: 2,
+    MEME_MESSAGE: 3,
     IMAGE_MESSAGE: 4,
     VIDEO_MESSAGE: 5,
     FILE_MESSAGE: 6,
     VOICE_CALL_MESSAGE: 7,
-    VIDEO_CALL_MESSAGE: 8,
-    SIGNALING_PRE_OFFER: 40,
-    SIGNALING_OFFER: 41,
-    SIGNALING_ANSWER: 42,
-    SIGNALING_CANDIDATE: 43,
-    SIGNALING_BUSY: 44,
-    SIGNALING_CLOSE: 49,
-    AUTHORIZATION_RES: -120,
-    HEARTBEAT_PING: 127,
-    HEARTBEAT_PONG: -127
+    VIDEO_CALL_MESSAGE: 8
 })
 
 

@@ -13,7 +13,6 @@ import lombok.Getter;
 import lombok.Setter;
 import org.imtp.common.enums.DeliveryMethod;
 import org.imtp.common.enums.MessageType;
-import org.imtp.common.enums.MessageTypeV2;
 import org.imtp.common.packet.MessageMetadata;
 
 import java.util.Objects;
@@ -30,7 +29,11 @@ public class SessionEntity {
 
     private Long receiverUserId;
 
-    private MessageTypeV2 lastMsgType;
+    private String conversationId;
+
+    private Long localSeq = 0L;
+
+    private MessageType lastMsgType;
 
     private DeliveryMethod deliveryMethod;
 
@@ -85,6 +88,12 @@ public class SessionEntity {
     public void setAvatarImage(String url) {
         if (avatarImage.get() == null || !url.equals(avatarImage.get().getUrl())) {
             this.avatarImage.set(new Image(url, true));
+        }
+    }
+
+    public void advanceLocalSeq(Long seq) {
+        if (seq != null && seq > 0 && (this.localSeq == null || seq > this.localSeq)) {
+            this.localSeq = seq;
         }
     }
 

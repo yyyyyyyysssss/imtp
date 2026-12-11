@@ -3,7 +3,6 @@ package org.imtp.api.controller;
 import groovy.lang.Tuple2;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
-import org.imtp.api.config.webdav.WebDavClient;
 import org.imtp.api.utils.*;
 import org.imtp.common.response.Result;
 import org.imtp.common.response.ResultGenerator;
@@ -30,7 +29,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/open")
-public class OpenController extends BaseController{
+public class OpenController extends BaseController {
 
     @Resource
     private TokenService tokenService;
@@ -42,7 +41,8 @@ public class OpenController extends BaseController{
     private RedisTemplate<String, Object> redisTemplate;
 
     @GetMapping("/tokenValid")
-    public Result<TokenValidVO> tokenValid(@RequestParam("token") String token, @RequestParam("tokenType") TokenType tokenType){
+    public Result<TokenValidVO> tokenValid(@RequestParam("token") String token,
+            @RequestParam("tokenType") TokenType tokenType) {
         Tuple2<Boolean, PayloadInfo> valid = tokenService.isValid(token, tokenType);
         TokenValidVO tokenValidVO = new TokenValidVO();
         tokenValidVO.setActive(valid.getV1());
@@ -58,25 +58,27 @@ public class OpenController extends BaseController{
     @GetMapping("/simple/qrcode")
     public void simpleQRCode(@RequestParam("content") String content, HttpServletResponse response) throws IOException {
         BufferedImage qrCodeImage = QrCodeUtils.createQrCodeImage(content);
-        writeImage(response.getOutputStream(),qrCodeImage);
+        writeImage(response.getOutputStream(), qrCodeImage);
     }
 
     @GetMapping("/captcha/image")
     public void captchaImage(HttpServletResponse response) throws IOException {
         BufferedImage bufferedImage = CaptchaUtils.generateCaptchaImage();
-        writeImage(response.getOutputStream(),bufferedImage);
+        writeImage(response.getOutputStream(), bufferedImage);
     }
 
     @GetMapping("/generator/avatar")
-    public void generatorAvatar(@RequestParam("content") String content, HttpServletResponse response) throws IOException {
+    public void generatorAvatar(@RequestParam("content") String content, HttpServletResponse response)
+            throws IOException {
         BufferedImage avatarImage = AvatarGeneratorUtils.generateAvatar(content);
-        writeImage(response.getOutputStream(),avatarImage);
+        writeImage(response.getOutputStream(), avatarImage);
     }
 
     @PostMapping("/merge/avatar")
-    public void mergeAvatar(@RequestBody List<String> urls, HttpServletResponse response) throws IOException, URISyntaxException {
+    public void mergeAvatar(@RequestBody List<String> urls, HttpServletResponse response)
+            throws IOException, URISyntaxException {
         BufferedImage avatarImage = AvatarGeneratorUtils.mergeAvatar(urls);
-        writeImage(response.getOutputStream(),avatarImage);
+        writeImage(response.getOutputStream(), avatarImage);
     }
 
     @GetMapping("/email/send/code")
@@ -84,23 +86,15 @@ public class OpenController extends BaseController{
         EmailInfo emailInfo = EmailInfo
                 .builder()
                 .title("邮箱验证码")
-                .to(new String[]{email})
+                .to(new String[] { email })
                 .build();
         String verificationCode = VerificationCodeUtils.genVerificationCode();
-        redisTemplate.opsForValue().set(EmailAuthenticationProvider.EMAIL_VERIFICATION_CODE_PREFIX + email, verificationCode);
+        redisTemplate.opsForValue().set(EmailAuthenticationProvider.EMAIL_VERIFICATION_CODE_PREFIX + email,
+                verificationCode);
         Map<String, Object> variable = new HashMap<>();
         variable.put("verificationCode", verificationCode);
         emailService.sendHtmlEmail(emailInfo, "EmailVerificationCode", variable);
         return ResultGenerator.ok();
-    }
-
-    @Resource
-    private WebDavClient webDavClient;
-
-    @GetMapping("/webdev/test")
-    public Result<?> webdev() {
-        String authorization = webDavClient.getAuthorization();
-        return ResultGenerator.ok(authorization);
     }
 
 }

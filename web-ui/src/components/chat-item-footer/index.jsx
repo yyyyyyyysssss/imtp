@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './index.less'
-import { Flex, Button } from "antd"
+import { Flex, Button, message as antdMessage } from "antd"
 import { EditorContent, useEditor } from '@tiptap/react'
 import HardBreak from '@tiptap/extension-hard-break'
 import { StarterKit } from '@tiptap/starter-kit';
@@ -13,7 +13,7 @@ import { FieNode } from '../FileNode'
 import { VideoNode } from '../VideoNode'
 import { ImageNode } from '../ImageNode';
 import Uploader from '../Uploader';
-import { useWebSocket } from '../../context';
+import imClient from '../../services/imClient';
 import IdGen from '../../utils/IdGen';
 import { useDispatch, useSelector } from 'react-redux';
 import { addMessage, updateMessage, updateMessageStatus, startVoiceCall } from '../../redux/slices/chatSlice';
@@ -24,12 +24,6 @@ import reduxStore from '../../redux/store';
 
 
 const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) => {
-
-    const { socket } = useWebSocket();
-    const socketRef = useRef();
-    useEffect(() => {
-        socketRef.current = socket;
-    }, [socket]);
 
     const dispatch = useDispatch()
     //用户信息
@@ -429,7 +423,7 @@ const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) =
                     realSendMessage(msg);
                     break;
                 default:
-                    message.error('未知的消息类型');
+                    antdMessage.error('未知的消息类型');
                     continue;
             }
         }
@@ -441,11 +435,9 @@ const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) =
     }
     //服务器发送消息
     const realSendMessage = (msg) => {
-        if (socketRef.current.readyState === WebSocket.OPEN) {
-            socketRef.current.send(JSON.stringify(msg));
-        } else {
-            //更新消息状态
-            dispatch(updateMessageStatus({ id: msg.id, newStatus: MessageStatus.FAILED }))
+        const sent = imClient.sendChatMessage(msg);
+        if (!sent) {
+            dispatch(updateMessageStatus({ id: msg.id, newStatus: MessageStatus.FAILED }));
         }
     }
 

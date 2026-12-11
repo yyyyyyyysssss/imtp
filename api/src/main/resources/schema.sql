@@ -78,12 +78,26 @@ CREATE TABLE `im_msg`  (
                            `id` bigint NOT NULL COMMENT '主键',
                            `sender_user_id` bigint NULL DEFAULT NULL COMMENT '关联发送人用户id',
                            `receiver_user_id` bigint NULL DEFAULT NULL COMMENT '关联接收人用户id',
+                           `conversation_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '逻辑会话ID: S:minUid_maxUid 或 G:groupId',
+                           `seq` bigint NULL DEFAULT NULL COMMENT '会话内严格递增序号',
                            `type` int NULL DEFAULT NULL COMMENT '消息类型',
                            `content` varchar(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '消息内容',
                            `content_metadata` json NULL COMMENT '消息内容元信息',
                            `send_time` datetime NULL DEFAULT NULL COMMENT '发送时间',
                            `delivery_method` varchar(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '投递方式',
-                           PRIMARY KEY (`id`) USING BTREE
+                           PRIMARY KEY (`id`) USING BTREE,
+                           UNIQUE INDEX `uk_conv_seq`(`conversation_id` ASC, `seq` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
+
+-- ----------------------------
+-- Table structure for im_conversation_seq
+-- ----------------------------
+DROP TABLE IF EXISTS `im_conversation_seq`;
+CREATE TABLE `im_conversation_seq` (
+                                       `conversation_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '逻辑会话ID',
+                                       `max_seq` bigint NOT NULL DEFAULT 0 COMMENT '当前会话最大序号',
+                                       `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+                                       PRIMARY KEY (`conversation_id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------

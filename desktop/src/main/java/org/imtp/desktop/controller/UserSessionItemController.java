@@ -15,7 +15,6 @@ import javafx.scene.shape.StrokeType;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextBoundsType;
 import lombok.extern.slf4j.Slf4j;
-import org.imtp.common.enums.MessageTypeV2;
 import org.imtp.desktop.context.ClientContextHolder;
 import org.imtp.desktop.entity.SessionEntity;
 import org.imtp.common.enums.DeliveryMethod;
@@ -109,15 +108,15 @@ public class UserSessionItemController extends AbstractController{
                     && !ClientContextHolder.clientContext().id().equals(sessionEntity.getLastSendMsgUserId())){
                 sb.append(sessionEntity.getLastUserName()).append("：");
             }
-            if (MessageTypeV2.TEXT.equals(sessionEntity.getLastMsgType())){
+            if (MessageType.TEXT.equals(sessionEntity.getLastMsgType())){
                 sb.append(sessionEntity.getLastMsg());
-            }else if (MessageTypeV2.IMAGE.equals(sessionEntity.getLastMsgType())){
+            }else if (MessageType.IMAGE.equals(sessionEntity.getLastMsgType())){
                 sb.append("[图片]");
-            }else if (MessageTypeV2.VIDEO.equals(sessionEntity.getLastMsgType())){
+            }else if (MessageType.VIDEO.equals(sessionEntity.getLastMsgType())){
                 sb.append("[视频]");
-            }else if (MessageTypeV2.VOICE.equals(sessionEntity.getLastMsgType())){
+            }else if (MessageType.VOICE.equals(sessionEntity.getLastMsgType())){
                 sb.append("[语音]");
-            }else if (MessageTypeV2.FILE.equals(sessionEntity.getLastMsgType())){
+            }else if (MessageType.FILE.equals(sessionEntity.getLastMsgType())){
                 sb.append("[文件]");
             }
             if (!sb.toString().isEmpty()){

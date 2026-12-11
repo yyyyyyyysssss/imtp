@@ -6,21 +6,23 @@ import org.imtp.common.enums.Command;
 import org.imtp.common.packet.base.Header;
 
 /**
- * @Description
- * @Author ys
- * @Date 2024/9/11 11:48
+ * 鉴权请求（Command.AUTHORIZATION_REQ = 120）
  */
 public class AuthenticationRequest extends AbstractSystemMessage {
 
     private String token;
 
+    public AuthenticationRequest() {
+        super();
+    }
+
     public AuthenticationRequest(String token) {
         super(0, 0, Command.AUTHORIZATION_REQ);
         if (token == null || token.isEmpty()) {
-            throw new NullPointerException("token is null");
+            throw new IllegalArgumentException("token must not be null or empty");
         }
         this.text = token;
-
+        this.token = token;
     }
 
     public AuthenticationRequest(ByteBuf byteBuf, Header header) {
@@ -30,14 +32,12 @@ public class AuthenticationRequest extends AbstractSystemMessage {
         }
     }
 
-
     @Override
-    public void encodeBodyAsByteBuf0(ByteBuf byteBuf) {
-
+    protected void encodeTail(ByteBuf byteBuf) {
     }
 
     @Override
-    public int getBodyLength0() {
+    protected int getTailLength() {
         return 0;
     }
 

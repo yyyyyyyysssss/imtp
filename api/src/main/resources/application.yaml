@@ -30,7 +30,7 @@ spring:
       max-request-size: 20MB
   data:
     redis:
-      host: ys0921.sbs
+      host: ys0921.top
       port: 46379
       password: Yan@136156
       lettuce:
@@ -81,15 +81,10 @@ zookeeper:
   sessionTimeout: 3000
 
 minio:
-  endpoint: http://ys0921.sbs:29000
+  endpoint: http://ys0921.top:29000
   bucketName: y-chat-bucket
   accessKey: L4C2Tx0MZEqkV9M6JZt6
   secretKey: CQYZaB36pyMHPbVyIO4wjWMTNeqSBbVJlMoLPTwI
-
-webdav:
-  endpoint: http://192.168.31.121:9090
-  username: ys
-  password: Yan@136156
 
 mybatis-plus:
   mapper-locations: classpath:mapper/*xml
@@ -108,6 +103,7 @@ api:
       - im_group
       - im_group_user
       - im_msg
+      - im_conversation_seq
       - im_offline_msg
       - im_session
       - im_user

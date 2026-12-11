@@ -8,22 +8,16 @@ import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
-/**
- * @Description
- * @Author ys
- * @Date 2023/4/28 21:43
- */
 @Slf4j
 public class IdGen {
 
-    private static SnowflakeIdWorker snowflakeIdWorker = null;
-
+    private static volatile SnowflakeIdWorker snowflakeIdWorker = null;
     private static final Lock lock = new ReentrantLock();
 
     public static Long genId() {
         if (snowflakeIdWorker == null) {
+            lock.lock();
             try {
-                lock.lock();
                 if (snowflakeIdWorker == null) {
                     snowflakeIdWorker = SpringUtil.getBean("snowflakeIdWorker", SnowflakeIdWorker.class);
                 }
@@ -33,9 +27,7 @@ public class IdGen {
             } finally {
                 lock.unlock();
             }
-
         }
         return snowflakeIdWorker.nextId();
     }
-
 }

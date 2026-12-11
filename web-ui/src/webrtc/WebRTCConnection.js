@@ -1,4 +1,4 @@
-import { CallType, MessageType } from "../enum"
+import { CallType, Command, SignalingType } from "../enum"
 import IdGen from "../utils/IdGen"
 import adapter from 'webrtc-adapter'
 
@@ -59,7 +59,7 @@ class WebRTCConnection {
 
     async sendPreOffer(){
         //发送preOffer
-        const msg = this.#signalingMessage(MessageType.SIGNALING_PRE_OFFER,this.callType)
+        const msg = this.#signalingMessage(SignalingType.PRE_OFFER, this.callType)
         this.sendMessage(msg)
     }
 
@@ -70,7 +70,7 @@ class WebRTCConnection {
         const offer = await this.rtc.createOffer()
         await this.#setLocalDescription(offer)
         //发送offer
-        const msg = this.#signalingMessage(MessageType.SIGNALING_OFFER, offer.sdp)
+        const msg = this.#signalingMessage(SignalingType.OFFER, offer.sdp)
         this.sendMessage(msg)
         return offer
     }
@@ -83,7 +83,7 @@ class WebRTCConnection {
         const answer = await this.rtc.createAnswer()
         await this.#setLocalDescription(answer)
         //发送answer
-        const msg = this.#signalingMessage(MessageType.SIGNALING_ANSWER, answer.sdp)
+        const msg = this.#signalingMessage(SignalingType.ANSWER, answer.sdp)
         this.sendMessage(msg)
     }
 
@@ -103,7 +103,7 @@ class WebRTCConnection {
         //监听服务器返回的新的候选地址
         this.rtc.onicecandidate = async (e) => {
             if (e.candidate) {
-                const msg = this.#signalingMessage(MessageType.SIGNALING_CANDIDATE, JSON.stringify(e.candidate))
+                const msg = this.#signalingMessage(SignalingType.CANDIDATE, JSON.stringify(e.candidate))
                 this.sendMessage(msg)
             }
         }
@@ -132,10 +132,10 @@ class WebRTCConnection {
 
     //忙线
     async sendBusy(session) {
-        const msg = this.#signalingMessage(MessageType.SIGNALING_BUSY, null)
+        const msg = this.#signalingMessage(SignalingType.BUSY, null)
         const newMsg = {
             ...msg,
-            essionId: session.id,
+            sessionId: session.id,
             sender: session.userId,
             receiver: session.receiverUserId,
             deliveryMethod: session.deliveryMethod,
@@ -181,7 +181,7 @@ class WebRTCConnection {
 
     //关闭rtc
     async close() {
-        const msg = this.#signalingMessage(MessageType.SIGNALING_CLOSE, null)
+        const msg = this.#signalingMessage(SignalingType.CLOSE, null)
         this.sendMessage(msg)
         this.destroy()
     }
@@ -198,12 +198,12 @@ class WebRTCConnection {
         }
     }
 
-    #signalingMessage(signalingMessageType, content) {
+    #signalingMessage(signalType, content) {
         const id = IdGen.nextId()
         return {
-            id: id,
+            cmd: Command.SIGNALING,
             ackId: id,
-            type: signalingMessageType,
+            signalType: signalType,
             content: content,
             sessionId: this.session.id,
             sender: this.session.userId,

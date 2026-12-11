@@ -10,9 +10,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.shardingsphere.infra.hint.HintManager;
 import org.imtp.common.enums.DeliveryMethod;
 import org.imtp.common.enums.MessageType;
-import org.imtp.common.enums.MessageTypeV2;
 import org.imtp.common.packet.body.*;
 import org.imtp.common.packet.common.MessageDTO;
+import org.imtp.common.utils.ConversationIdUtil;
 import org.imtp.api.config.exception.BusinessException;
 import org.imtp.api.config.idwork.IdGen;
 import org.imtp.api.domain.dto.UserSessionDTO;
@@ -25,6 +25,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +61,9 @@ public class UserSocialServiceImpl implements UserSocialService {
     @Resource
     private UserMessageBoxService userMessageBoxService;
 
+    @Resource
+    private ConversationSeqMapper conversationSeqMapper;
+
     @Override
     public List<UserSessionInfo> findSessionByUserId(String userId) {
         List<UserSessionInfo> userSessionInfos = sessionMapper.findSessionByUserId(userId);
@@ -81,7 +85,7 @@ public class UserSocialServiceImpl implements UserSocialService {
                 if (messageId != null) {
                     MessageInfo messageInfo = latestMessageInfoMap.get(messageId);
                     if (messageInfo != null) {
-                        p.setLastMsgType(MessageTypeV2.findByValue(messageInfo.getType()));
+                        p.setLastMsgType(MessageType.findByValue(messageInfo.getType()));
                         p.setLastMsgContent(messageInfo.getContent());
                         p.setLastMsgTime(messageInfo.getSendTime());
                         p.setLastUserName(messageInfo.getName());
@@ -90,6 +94,30 @@ public class UserSocialServiceImpl implements UserSocialService {
                 }
             }).toList();
         }
+        // 填充逻辑会话 ID 与最新 maxSeq
+        List<String> convIds = new ArrayList<>(userSessionInfos.size());
+        for (UserSessionInfo info : userSessionInfos) {
+            if (info.getUserId() != null && info.getReceiverUserId() != null && info.getDeliveryMethod() != null) {
+                String convId = ConversationIdUtil.of(info.getUserId(), info.getReceiverUserId(), info.getDeliveryMethod());
+                info.setConversationId(convId);
+                convIds.add(convId);
+            }
+        }
+        if (!convIds.isEmpty()) {
+            List<ConversationSeq> seqList = conversationSeqMapper.findByConversationIds(convIds);
+            Map<String, Long> seqMap = seqList == null ? Map.of() : seqList.stream()
+                    .filter(c -> c != null && c.getConversationId() != null && c.getMaxSeq() != null)
+                    .collect(Collectors.toMap(ConversationSeq::getConversationId, ConversationSeq::getMaxSeq, Math::max));
+            for (UserSessionInfo info : userSessionInfos) {
+                if (info.getConversationId() != null) {
+                    info.setMaxSeq(seqMap.getOrDefault(info.getConversationId(), 0L));
+                }
+            }
+        }
+        userSessionInfos = userSessionInfos.stream()
+                .sorted(Comparator.comparing(UserSessionInfo::getLastMsgTime, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(UserSessionInfo::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
         return userSessionInfos;
     }
 
@@ -194,19 +222,44 @@ public class UserSocialServiceImpl implements UserSocialService {
 
     @Override
     public Long saveMessage(MessageDTO messageDTO) {
-        //消息保存
+        String conversationId = messageDTO.getConversationId();
+        if ((conversationId == null || conversationId.isBlank())
+                && messageDTO.getSenderUserId() != null
+                && messageDTO.getReceiverUserId() != null
+                && messageDTO.getDeliveryMethod() != null) {
+            conversationId = ConversationIdUtil.of(
+                    messageDTO.getSenderUserId(),
+                    messageDTO.getReceiverUserId(),
+                    messageDTO.getDeliveryMethod());
+        }
+        long msgId = messageDTO.getId() != null && messageDTO.getId() > 0
+                ? messageDTO.getId()
+                : IdGen.genId();
+
+        //消息保存（支持按 msgId / uk_conv_seq 幂等防重）
         Message message = new Message();
-        message.setId(IdGen.genId());
+        message.setId(msgId);
         message.setSenderUserId(messageDTO.getSenderUserId());
         message.setReceiverUserId(messageDTO.getReceiverUserId());
+        message.setConversationId(conversationId);
+        message.setSeq(messageDTO.getSeq());
         message.setType(messageDTO.getType());
         message.setContent(messageDTO.getContent());
         message.setContentMetadata(messageDTO.getContentMetadata());
         message.setSendTime(new Date());
         message.setDeliveryMethod(messageDTO.getDeliveryMethod());
-        int insert = messageMapper.insert(message);
-        if (insert == 0) {
-            throw new BusinessException("saveMessage error");
+        try {
+            int insert = messageMapper.insert(message);
+            if (insert == 0) {
+                throw new BusinessException("saveMessage error");
+            }
+        } catch (DuplicateKeyException e) {
+            log.debug("Duplicate message ignored: id={}, conversationId={}, seq={}",
+                    msgId, conversationId, messageDTO.getSeq());
+            return msgId;
+        }
+        if (conversationId != null && messageDTO.getSeq() != null && messageDTO.getSeq() > 0) {
+            conversationSeqMapper.upsertMaxSeq(conversationId, messageDTO.getSeq());
         }
         //获取会话id
         Map<Long, Long> map;
@@ -294,11 +347,40 @@ public class UserSocialServiceImpl implements UserSocialService {
         messageInfoPageInfo.setPageNum(pageNum);
         messageInfoPageInfo.setPageSize(pageSize);
         messageInfoPageInfo.setTotal(userMessageBoxPageInfo.getTotal());
+        messageInfoPageInfo.setHasNextPage(userMessageBoxPageInfo.isHasNextPage());
         return messageInfoPageInfo;
     }
 
     @Override
     public Boolean deleteMessage(String messageId) {
         return userMessageBoxMapper.deleteById(messageId) > 0;
+    }
+
+    @Override
+    public Long findMaxSeq(String conversationId) {
+        if (conversationId == null || conversationId.isBlank()) {
+            return 0L;
+        }
+        // 强制路由到主库，避免读写分离主从延迟导致 Redis 回源读到旧 maxSeq
+        try (HintManager hintManager = HintManager.getInstance()) {
+            hintManager.setWriteRouteOnly();
+            Long maxSeq = conversationSeqMapper.findMaxSeq(conversationId);
+            if (maxSeq != null) {
+                return maxSeq;
+            }
+            Long fallback = messageMapper.findMaxSeqByConversationId(conversationId);
+            return fallback != null ? fallback : 0L;
+        }
+    }
+
+    @Override
+    public List<MessageInfo> syncMessages(String conversationId, Long afterSeq, Integer limit) {
+        if (conversationId == null || conversationId.isBlank()) {
+            return List.of();
+        }
+        long startSeq = afterSeq != null && afterSeq >= 0 ? afterSeq : 0L;
+        int safeLimit = limit == null ? 100 : Math.min(Math.max(limit, 1), 200);
+        List<MessageInfo> list = messageMapper.findMessagesAfterSeq(conversationId, startSeq, safeLimit);
+        return list != null ? list : List.of();
     }
 }

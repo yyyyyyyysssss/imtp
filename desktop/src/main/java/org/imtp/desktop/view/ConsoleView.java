@@ -1,7 +1,8 @@
 package org.imtp.desktop.view;
 
 import lombok.extern.slf4j.Slf4j;
-import org.imtp.common.packet.TextMessage;
+import org.imtp.common.enums.MessageType;
+import org.imtp.common.packet.ChatMessagePacket;
 import org.imtp.common.packet.base.Packet;
 import org.imtp.common.packet.body.UserFriendInfo;
 import org.imtp.common.packet.body.UserGroupInfo;
@@ -46,12 +47,12 @@ public class ConsoleView implements Observer,Runnable {
     public void update(Object object) {
         Packet packet = (Packet)object;
         switch (packet.getHeader().getCmd()){
-            case TEXT_MESSAGE:
-                TextMessage textMessage = (TextMessage) packet;
+            case CHAT_MESSAGE:
+                ChatMessagePacket textMessage = (ChatMessagePacket) packet;
                 if(textMessage.isGroup()){
-                    System.out.println("*用户["+ textMessage.getSender() + "]:" + textMessage.getMessage());
+                    System.out.println("*用户["+ textMessage.getSender() + "]:" + textMessage.getContent());
                 }else {
-                    System.out.println("用户["+ textMessage.getSender() + "]:" + textMessage.getMessage());
+                    System.out.println("用户["+ textMessage.getSender() + "]:" + textMessage.getContent());
                 }
                 break;
 
@@ -132,14 +133,14 @@ public class ConsoleView implements Observer,Runnable {
                 continue;
             }
             if(isGroupChat){
-                controller.send(new TextMessage(msg, ClientContextHolder.clientContext().id(), receiver, IdGen.genId(),true));
+                controller.send(new ChatMessagePacket(MessageType.TEXT, msg, null, ClientContextHolder.clientContext().id(), receiver, IdGen.genId(), true));
             }else {
                 UserFriendInfo userFriendInfo = userFriendInfoMap.get(receiver.toString());
                 if (userFriendInfo == null){
                     System.out.println("你们还不是好友");
                     continue;
                 }
-                controller.send(new TextMessage(msg, ClientContextHolder.clientContext().id(), userFriendInfo.getId(),IdGen.genId(),false));
+                controller.send(new ChatMessagePacket(MessageType.TEXT, msg, null, ClientContextHolder.clientContext().id(), userFriendInfo.getId(), IdGen.genId(), false));
             }
 
         }

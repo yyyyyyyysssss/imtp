@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.imtp.api.mapper.ConversationSeqMapper">
+
+    <resultMap id="conversationSeqResultMap" type="org.imtp.api.domain.entity.ConversationSeq">
+        <id property="conversationId" column="conversation_id"/>
+        <result property="maxSeq" column="max_seq"/>
+        <result property="updateTime" column="update_time"/>
+    </resultMap>
+
+    <select id="findMaxSeq" resultType="java.lang.Long">
+        SELECT max_seq
+        FROM im_conversation_seq
+        WHERE conversation_id = #{conversationId}
+    </select>
+
+    <select id="findByConversationIds" resultMap="conversationSeqResultMap">
+        SELECT conversation_id, max_seq, update_time
+        FROM im_conversation_seq
+        WHERE conversation_id IN
+        <foreach collection="conversationIds" item="item" separator="," open="(" close=")">
+            #{item}
+        </foreach>
+    </select>
+
+    <insert id="upsertMaxSeq">
+        INSERT INTO im_conversation_seq (conversation_id, max_seq, update_time)
+        VALUES (#{conversationId}, #{seq}, NOW())
+        ON DUPLICATE KEY UPDATE
+            max_seq = GREATEST(max_seq, VALUES(max_seq)),
+            update_time = NOW()
+    </insert>
+
+</mapper>

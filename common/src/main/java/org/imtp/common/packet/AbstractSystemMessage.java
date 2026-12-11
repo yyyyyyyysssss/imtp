@@ -2,6 +2,7 @@ package org.imtp.common.packet;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.netty.buffer.ByteBuf;
+import io.netty.handler.codec.CorruptedFrameException;
 import org.imtp.common.enums.Command;
 import org.imtp.common.packet.base.Header;
 import org.imtp.common.packet.base.Packet;
@@ -9,13 +10,15 @@ import org.imtp.common.packet.base.Packet;
 import java.nio.charset.StandardCharsets;
 
 /**
- * @Description 系统消息抽象类
- * @Author ys
- * @Date 2024/4/29 16:23
+ * 系统控制消息抽象类
  */
 public abstract class AbstractSystemMessage extends Packet {
 
     protected String text;
+
+    public AbstractSystemMessage() {
+        super();
+    }
 
     public AbstractSystemMessage(long sender, long receiver, Command command) {
         super(sender, receiver, command);
@@ -23,31 +26,29 @@ public abstract class AbstractSystemMessage extends Packet {
 
     public AbstractSystemMessage(ByteBuf byteBuf, Header header) {
         super(header);
-        if(header.getLength() == 0){
-            return;
+        int tailLength = getTailLength();
+        int remaining = byteBuf.readableBytes();
+        if (remaining < tailLength) {
+            throw new CorruptedFrameException("System message body shorter than tail: " + remaining + " < " + tailLength);
         }
-        int textLength = header.getLength() - getBodyLength0();
-        byte[] bytes = new byte[textLength];
-        byteBuf.readBytes(bytes);
-        this.text = new String(bytes, StandardCharsets.UTF_8);
+        int textLength = remaining - tailLength;
+        if (textLength > 0) {
+            byte[] bytes = new byte[textLength];
+            byteBuf.readBytes(bytes);
+            this.text = new String(bytes, StandardCharsets.UTF_8);
+        }
     }
 
     @Override
     public void encodeBodyAsByteBuf(ByteBuf byteBuf) {
-        if(text != null){
+        if (this.text != null && !this.text.isEmpty()) {
             byteBuf.writeBytes(this.text.getBytes(StandardCharsets.UTF_8));
         }
-        encodeBodyAsByteBuf0(byteBuf);
+        encodeTail(byteBuf);
     }
 
-    @Override
-    @JsonIgnore
-    public int getBodyLength() {
-        return text == null ? getBodyLength0() : this.text.getBytes(StandardCharsets.UTF_8).length + getBodyLength0();
-    }
-
-    public abstract void encodeBodyAsByteBuf0(ByteBuf byteBuf);
+    protected abstract void encodeTail(ByteBuf byteBuf);
 
     @JsonIgnore
-    public abstract int getBodyLength0();
+    protected abstract int getTailLength();
 }

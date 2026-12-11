@@ -6,6 +6,8 @@
         <result property="id" column="id"/>
         <result property="senderUserId" column="sender_user_id"/>
         <result property="receiverUserId" column="receiver_user_id"/>
+        <result property="conversationId" column="conversation_id"/>
+        <result property="seq" column="seq"/>
         <result property="type" column="type"/>
         <result property="content" column="content"/>
         <result property="contentMetadata" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler" column="content_metadata"/>
@@ -31,15 +33,33 @@
         order by t.id desc
     </select>
 
-
     <select id="findLatestMessageInfoByIds" parameterType="java.util.List" resultMap="resultMessageInfoMap">
-        SELECT t.id,t.type,t.content,t.content_metadata,t.send_time,u.nickname as name
+        SELECT t.id, t.conversation_id, t.seq, t.type, t.content, t.content_metadata, t.send_time, u.nickname as name
         FROM im_msg t
         LEFT JOIN im_user u on t.sender_user_id = u.id
         WHERE t.id IN
         <foreach collection="messageIds" item="item" index="index" separator="," open="(" close=")">
             #{item}
         </foreach>
+    </select>
+
+    <select id="findMessagesAfterSeq" resultMap="resultMessageInfoMap">
+        SELECT t.*,
+               IFNULL(u.avatar, g.avatar) avatar,
+               IFNULL(u.nickname, g.name) name
+        FROM im_msg t
+        LEFT JOIN im_user u ON u.id = t.sender_user_id
+        LEFT JOIN im_group g ON g.id = t.sender_user_id
+        WHERE t.conversation_id = #{conversationId}
+          AND t.seq &gt; #{afterSeq}
+        ORDER BY t.seq ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findMaxSeqByConversationId" resultType="java.lang.Long">
+        SELECT COALESCE(MAX(seq), 0)
+        FROM im_msg
+        WHERE conversation_id = #{conversationId}
     </select>
 
 </mapper>

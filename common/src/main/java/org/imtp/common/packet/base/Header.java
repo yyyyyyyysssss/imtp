@@ -2,109 +2,141 @@ package org.imtp.common.packet.base;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.netty.buffer.ByteBuf;
+import io.netty.handler.codec.CorruptedFrameException;
 import lombok.Getter;
 import lombok.Setter;
+import org.imtp.common.enums.CodecType;
 import org.imtp.common.enums.Command;
 import org.imtp.common.enums.ProtocolVersion;
 
 /**
- * @Description 协议头
- * @Author ys
- * @Date 2023/4/2 13:33
+ * 24字节定长协议头：
+ * magic(1B=0xDF) | ver(1B) | sender(8B) | receiver(8B) | reserved(1B) | cmd(1B) | length(4B)
+ *
+ * reserved 位定义：
+ * - bit 0: groupFlag (0=单聊, 1=群聊)
+ * - bit 1..2: codecType (00=BINARY, 01=JSON, 10=PROTOBUF)
+ * - bit 3: compressed (0=否, 1=是)
+ * - bit 4..7: 保留
  */
 @Getter
 @Setter
-public class Header{
-    //魔数 占1个字节
-    private byte magic = (byte) 0xdf;
-    //协议版本 占1个字节
-    private ProtocolVersion ver;
-    //发送端标识 占8个字节
+public class Header {
+
+    public static final byte MAGIC = (byte) 0xdf;
+    public static final int HEAD_LENGTH = 24;
+    public static final int LENGTH_FIELD_OFFSET = 20;
+
+    private byte magic = MAGIC;
+    private ProtocolVersion ver = ProtocolVersion.VER1;
     private long sender;
-    //接收端标识 占8个字节
     private long receiver;
-    //保留位 占1个字节
     private byte reserved;
-    //业务指令 占1个字节
     private Command cmd;
-    //消息长度 占4个字节
     private int length;
 
-    //群聊标识位 取保留位从右往左的第0位 1:群聊 0:私聊
     @JsonIgnore
     private boolean groupFlag;
 
-    public Header(){}
+    @JsonIgnore
+    private CodecType codecType = CodecType.BINARY;
 
-    public Header(long sender, long receiver, Command cmd,boolean groupFlag){
-        this(ProtocolVersion.VER1,sender,receiver,cmd,0,groupFlag);
+    @JsonIgnore
+    private boolean compressed;
+
+    public Header() {
     }
 
-    public Header(ProtocolVersion ver, long sender, long receiver, Command cmd, int length){
-        this(ver,sender,receiver,cmd,length,true);
+    public Header(long sender, long receiver, Command cmd, boolean groupFlag) {
+        this(ProtocolVersion.VER1, sender, receiver, cmd, 0, groupFlag);
     }
 
-    public Header(ProtocolVersion ver, long sender, long receiver, Command cmd, int length,boolean groupFlag){
+    public Header(ProtocolVersion ver, long sender, long receiver, Command cmd, int length) {
+        this(ver, sender, receiver, cmd, length, false);
+    }
+
+    public Header(ProtocolVersion ver, long sender, long receiver, Command cmd, int length, boolean groupFlag) {
         this.ver = ver;
         this.sender = sender;
         this.receiver = receiver;
         this.cmd = cmd;
         this.length = length;
         this.groupFlag = groupFlag;
-        this.reserved = groupFlag ? setBitValue(this.reserved, 0, (byte) 1) : this.reserved;
+        this.codecType = CodecType.BINARY;
+        this.compressed = false;
+        syncReservedByte();
     }
 
-    public Header(ByteBuf byteBuf){
+    public Header(ByteBuf byteBuf) {
         this.magic = byteBuf.readByte();
-        if(magic != (byte) 0xdf){
-            throw new RuntimeException("invalid magic number: " + magic);
+        if (this.magic != MAGIC) {
+            throw new CorruptedFrameException("Invalid magic number: 0x" + Integer.toHexString(this.magic & 0xFF));
         }
 
         byte v = byteBuf.readByte();
         this.ver = ProtocolVersion.find(v);
-        if(ver == null){
-            throw new RuntimeException("Unknown protocol version: " + v);
+        if (this.ver == null) {
+            throw new CorruptedFrameException("Unknown protocol version: " + v);
         }
 
         this.sender = byteBuf.readLong();
         this.receiver = byteBuf.readLong();
-
         this.reserved = byteBuf.readByte();
 
         byte c = byteBuf.readByte();
         this.cmd = Command.find(c);
-        if(cmd == null){
-            throw new UnsupportedOperationException("Unsupported operation command" + c);
+        if (this.cmd == null) {
+            throw new CorruptedFrameException("Unsupported protocol command: " + c);
         }
 
         this.length = byteBuf.readInt();
-
-        //从右往左获取第0位的比特位 该位为群聊标识位
-        int bitValue = bitPosition(this.reserved, 0);
-        this.groupFlag = bitValue == 1;
+        parseReservedByte();
     }
 
-    //获取指定比特位的值
-    private int bitPosition(int num,int n){
-        int mask  = 1 << n;
-        return (num & mask) >> n;
+    public void setReserved(byte reserved) {
+        this.reserved = reserved;
+        parseReservedByte();
     }
 
-    @JsonIgnore
-    private byte setBitValue(byte b,int n,byte v){
-        byte mask = (byte) (1 << n);
-        if(v == 1){
-            b = (byte) (b | mask);
-        }else {
-            b = (byte) (b & ~mask);
+    public void setGroupFlag(boolean groupFlag) {
+        this.groupFlag = groupFlag;
+        syncReservedByte();
+    }
+
+    public void setCodecType(CodecType codecType) {
+        this.codecType = codecType == null ? CodecType.BINARY : codecType;
+        syncReservedByte();
+    }
+
+    public void setCompressed(boolean compressed) {
+        this.compressed = compressed;
+        syncReservedByte();
+    }
+
+    private void parseReservedByte() {
+        this.groupFlag = (this.reserved & 0x01) == 1;
+        this.codecType = CodecType.find((this.reserved >>> 1) & 0x03);
+        this.compressed = ((this.reserved >>> 3) & 0x01) == 1;
+    }
+
+    private void syncReservedByte() {
+        int val = 0;
+        if (this.groupFlag) {
+            val |= 0x01;
         }
-        return b;
+        CodecType ct = this.codecType == null ? CodecType.BINARY : this.codecType;
+        val |= (ct.getCode() & 0x03) << 1;
+        if (this.compressed) {
+            val |= 0x08;
+        }
+        this.reserved = (byte) val;
     }
 
     public void encodeAsByteBuf(ByteBuf byteBuf) {
-        if(this.magic != (byte) 0xdf){
-            throw new RuntimeException("magic error");
+        if (this.magic != MAGIC) {
+            throw new IllegalStateException("Invalid magic number: 0x" + Integer.toHexString(this.magic & 0xFF));
         }
+        syncReservedByte();
         byteBuf.writeByte(this.magic);
         byteBuf.writeByte(this.ver.getVer());
         byteBuf.writeLong(this.sender);
@@ -114,8 +146,7 @@ public class Header{
         byteBuf.writeInt(this.length);
     }
 
-    public static int headLength(){
-
-        return 24;
+    public static int headLength() {
+        return HEAD_LENGTH;
     }
 }

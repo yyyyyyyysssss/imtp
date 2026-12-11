@@ -112,6 +112,17 @@ export const deleteUserMessageById = (messageId) => {
     return apiRequestWrapper(() => httpWrapper.delete('/api/social/userMessage/{userId}', { data: deleteUserMessageReq }))
 }
 
+// 按会话 seq 增量同步漏消息
+export const syncMessages = (conversationId, afterSeq = 0, limit = 100) => {
+    return apiRequestWrapper(() => httpWrapper.get('/api/social/userMessage/{userId}/sync', {
+        params: {
+            conversationId: conversationId,
+            afterSeq: afterSeq,
+            limit: limit
+        }
+    }))
+}
+
 // 获取用户好友
 export const fetchUserFriends = () => {
 

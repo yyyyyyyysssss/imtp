@@ -7,10 +7,6 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import org.imtp.common.enums.MessageTypeV2;
-import org.imtp.desktop.component.ClassPathImageUrlParse;
-import org.imtp.desktop.context.ClientContextHolder;
-import org.imtp.desktop.context.DefaultClientUserChannelContext;
 import org.imtp.desktop.context.UserContextHolder;
 import org.imtp.desktop.enums.MessageStatus;
 import org.imtp.desktop.idwork.IdGen;
@@ -33,6 +29,8 @@ public class ChatItemEntity {
 
     private Long id;
 
+    private Long seq;
+
     private String name;
 
     private boolean self;
@@ -41,7 +39,7 @@ public class ChatItemEntity {
 
     private String content;
 
-    private MessageTypeV2 messageType;
+    private MessageType messageType;
 
     private DeliveryMethod deliveryMethod;
 

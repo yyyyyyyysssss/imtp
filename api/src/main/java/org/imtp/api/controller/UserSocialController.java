@@ -90,6 +90,15 @@ public class UserSocialController extends BaseController{
         return ResultGenerator.ok(deleted);
     }
 
+    @GetMapping("/userMessage/{userId}/sync")
+    public Result<List<MessageInfo>> syncMessages(
+            @PathVariable(name = "userId") String userId,
+            @RequestParam(name = "conversationId") String conversationId,
+            @RequestParam(name = "afterSeq", defaultValue = "0") Long afterSeq,
+            @RequestParam(name = "limit", defaultValue = "100") Integer limit) {
+        return ResultGenerator.ok(userSocialService.syncMessages(conversationId, afterSeq, limit));
+    }
+
     public Result<?> userSocialFallbackMethod(String userId, Exception exception) {
         log.error("用户:[{}]社交关系查询接口异常: ", userId, exception);
         return ResultGenerator.failed("social service is unavailable");

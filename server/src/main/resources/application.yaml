@@ -2,7 +2,7 @@
 spring:
   data:
     redis:
-      host: ys0921.sbs
+      host: ys0921.top
       port: 46379
       password: Yan@136156
       lettuce:

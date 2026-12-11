@@ -6,46 +6,28 @@
 /* 滚动条轨道 */
 ::-webkit-scrollbar-track {
     background: #f1f1f1;
-    /* 轨道背景色 */
     border-radius: 10px;
-    /* 轨道圆角 */
 }
 
 /* 滚动条滑块 */
 ::-webkit-scrollbar-thumb {
     background: #D2D2D2;
-    /* 滑块背景色 */
     border-radius: 10px;
-    /* 滑块圆角 */
 }
 
 /* 滚动条滑块悬停 */
 ::-webkit-scrollbar-thumb:hover {
     background: #BABABA;
-    /* 滑块悬停背景色 */
 }
 
-//聊天内容样式
+// 聊天内容样式
 .content-chat {
     border-top: 1px solid lightgray;
-}
-.content-chat-list {
-    overflow: hidden !important;
-    border: none;
-    outline: none;
-    scrollbar-gutter: stable;
-}
-
-.content-chat-list:hover {
-    overflow: auto !important;
+    overflow: hidden;
 }
 
 .chat-item {
-    padding-left: 20px;
-    padding-right: 20px;
-    padding-top: 8px;
-    padding-bottom: 8px;
-    height: auto !important;
+    padding: 8px 20px;
 }
 
 .chat-item-label-name {
@@ -55,9 +37,9 @@
 
 @keyframes slideUp {
     0% {
-        transform: translateY(100%);  // 初始状态，隐藏
+        transform: translateY(100%);
     }
     100% {
-        transform: translateY(0);  // 结束状态，显示在正常位置
+        transform: translateY(0);
     }
 }

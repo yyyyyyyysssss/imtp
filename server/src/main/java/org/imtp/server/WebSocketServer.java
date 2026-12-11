@@ -13,22 +13,20 @@ import io.netty.handler.timeout.IdleStateHandler;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.imtp.server.handler.AuthenticationHandler;
+import org.imtp.server.handler.PacketDispatchHandler;
+import org.imtp.server.handler.WebSocketAdapterHandler;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
 /**
- * @Description
- * @Author ys
- * @Date 2024/9/7 20:03
+ * WebSocket 接入服务（/im）
  */
 @Component
 @Slf4j
 public class WebSocketServer implements SmartLifecycle {
 
     private EventLoopGroup bossEventLoopGroup;
-
     private EventLoopGroup workEventLoopGroup;
-
     private ChannelFuture channelFuture;
 
     @Resource
@@ -37,65 +35,78 @@ public class WebSocketServer implements SmartLifecycle {
     @Resource
     private AuthenticationHandler authenticationHandler;
 
-    private boolean isRunning = false;
+    @Resource
+    private WebSocketAdapterHandler webSocketAdapterHandler;
+
+    @Resource
+    private PacketDispatchHandler packetDispatchHandler;
+
+    private volatile boolean isRunning = false;
 
     @Override
     public void start() {
-        bossEventLoopGroup=new NioEventLoopGroup(2);
-        workEventLoopGroup=new NioEventLoopGroup(8);
+        bossEventLoopGroup = new NioEventLoopGroup(2);
+        workEventLoopGroup = new NioEventLoopGroup(8);
         try {
-            ServerBootstrap serverBootstrap=new ServerBootstrap();
-            serverBootstrap.group(bossEventLoopGroup,workEventLoopGroup)
+            ServerBootstrap serverBootstrap = new ServerBootstrap();
+            serverBootstrap.group(bossEventLoopGroup, workEventLoopGroup)
                     .channel(NioServerSocketChannel.class)
-                    .option(ChannelOption.SO_BACKLOG,1024) //请求线程满时，用于临时存放完成三次握手的请求队列大小
-                    .option(ChannelOption.SO_KEEPALIVE,true) // 长连接
-                    .option(ChannelOption.TCP_NODELAY,true)  //数据立即发送，不会等待缓冲区填满或延迟定时器到期
+                    .option(ChannelOption.SO_BACKLOG, 1024)
+                    .childOption(ChannelOption.SO_KEEPALIVE, true)
+                    .childOption(ChannelOption.TCP_NODELAY, true)
                     .childHandler(new ChannelInitializer<SocketChannel>() {
                         @Override
-                        protected void initChannel(SocketChannel ch) throws Exception {
+                        protected void initChannel(SocketChannel ch) {
                             ChannelPipeline pipeline = ch.pipeline();
-                            //http请求和响应的编解码
-                            pipeline.addLast(new HttpServerCodec());
-                            //http消息合并
-                            pipeline.addLast(new HttpObjectAggregator(65536));
-                            //数据压缩
-                            pipeline.addLast(new WebSocketServerCompressionHandler());
-                            //协议升级
-                            pipeline.addLast(new WebSocketServerProtocolHandler("/im",null,true));
-                            //身份认证
-                            pipeline.addLast(authenticationHandler);
-                            //心跳检测
-                            pipeline.addLast(new IdleStateHandler(120,60,0));
+                            pipeline.addLast("httpCodec", new HttpServerCodec());
+                            pipeline.addLast("httpAggregator", new HttpObjectAggregator(65536));
+                            pipeline.addLast("wsCompression", new WebSocketServerCompressionHandler());
+                            pipeline.addLast("wsProtocol", new WebSocketServerProtocolHandler("/im", null, true));
+                            pipeline.addLast("idle", new IdleStateHandler(120, 60, 0));
+                            pipeline.addLast("auth", authenticationHandler);
+                            pipeline.addLast("wsAdapter", webSocketAdapterHandler);
+                            pipeline.addLast("dispatch", packetDispatchHandler);
                         }
                     });
-            channelFuture = serverBootstrap.bind(serverProperties.getWebsocket().getHost(), serverProperties.getWebsocket().getPort()).sync();
-            channelFuture.addListener((ChannelFutureListener) channelFuture -> {
-                if (channelFuture.isSuccess()){
-                    log.info("WebSocket Server started on port {}",serverProperties.getWebsocket().getPort());
+            channelFuture = serverBootstrap.bind(
+                    serverProperties.getWebsocket().getHost(),
+                    serverProperties.getWebsocket().getPort()).sync();
+            channelFuture.addListener((ChannelFutureListener) future -> {
+                if (future.isSuccess()) {
+                    log.info("WebSocket Server started on {}:{}",
+                            serverProperties.getWebsocket().getHost(),
+                            serverProperties.getWebsocket().getPort());
                     isRunning = true;
-                }else {
-                    log.info("Failed to start WebSocket Server");
+                } else {
+                    log.error("Failed to start WebSocket Server");
                     isRunning = false;
                 }
             });
-        }catch (Exception e){
-            log.error("WebSocket Server: ",e);stop();
+        } catch (Exception e) {
+            log.error("WebSocket Server start error", e);
             stop();
         }
     }
 
     @Override
-    public void stop(){
+    public void stop() {
         log.info("Stopping WebSocket Server");
         try {
-            bossEventLoopGroup.shutdownGracefully().sync();
-            workEventLoopGroup.shutdownGracefully().sync();
-            channelFuture.channel().closeFuture().sync();
-        } catch (InterruptedException e) {
-            log.error("Stop WebSocket Server Error: ",e);
+            if (channelFuture != null && channelFuture.channel() != null) {
+                channelFuture.channel().close().syncUninterruptibly();
+            }
+            if (bossEventLoopGroup != null) {
+                bossEventLoopGroup.shutdownGracefully().syncUninterruptibly();
+            }
+            if (workEventLoopGroup != null) {
+                workEventLoopGroup.shutdownGracefully().syncUninterruptibly();
+            }
+        } catch (Exception e) {
+            log.error("Stop WebSocket Server error", e);
+        } finally {
+            isRunning = false;
+            log.info("Stopped WebSocket Server");
         }
-        isRunning = false;
-        log.info("Stopped WebSocket Server");
     }
 
     @Override

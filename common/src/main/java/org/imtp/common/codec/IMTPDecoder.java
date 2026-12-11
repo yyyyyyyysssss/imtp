@@ -3,8 +3,8 @@ package org.imtp.common.codec;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.ByteToMessageDecoder;
+import io.netty.handler.codec.CorruptedFrameException;
 import lombok.extern.slf4j.Slf4j;
-import org.imtp.common.packet.*;
 import org.imtp.common.packet.base.Header;
 import org.imtp.common.packet.base.Packet;
 import org.imtp.common.utils.CRC16Util;
@@ -12,43 +12,64 @@ import org.imtp.common.utils.CRC16Util;
 import java.util.List;
 
 /**
- * @Description 解码器
- * @Author ys
- * @Date 2024/4/7 15:35
+ * IMTP 二进制帧解码器：
+ * - 支持半包/粘包拆帧
+ * - 校验魔数、版本、指令、帧长上下界及 CRC-16-CCITT
+ * - 零拷贝切片直接解码为强类型 Packet
  */
 @Slf4j
 public class IMTPDecoder extends ByteToMessageDecoder {
-    @Override
-    protected void decode(ChannelHandlerContext channelHandlerContext, ByteBuf byteBuf, List<Object> list) {
-        //如果可读字节小于协议头字节数则不读
-        if(byteBuf.readableBytes() < Header.headLength()){
-            return;
-        }
-        //标记当前读取位置
-        byteBuf.markReaderIndex();
-        //解码消息头
-        Header header = new Header(byteBuf);
-        //获取消息体长度
-        int length = header.getLength();
-        //如果剩余可读字节小于消息体的长度则重置读指针并等待下次重新读取 2字节为数据校验位
-        if(byteBuf.readableBytes() < (length + 2)){
-            byteBuf.resetReaderIndex();
-            return;
-        }
-        byte[] data= new byte[header.getLength()];
-        byteBuf.readBytes(data);
-        short receiveVerify = byteBuf.readShort();
-        //校验位不相同则丢弃包
-        if(!isValidCRC(data,receiveVerify)){
-            log.warn("CRC mismatch: expected {}, received {}", CRC16Util.calculateCRC(data), byteBuf.readShort());
-            return;
-        }
-        Packet packet = new CommandPacket(header,data,receiveVerify);
-        list.add(packet);
+
+    public static final int DEFAULT_MAX_FRAME_LENGTH = 10 * 1024 * 1024;
+    private static final int CRC_LENGTH = 2;
+
+    private final int maxFrameLength;
+
+    public IMTPDecoder() {
+        this(DEFAULT_MAX_FRAME_LENGTH);
     }
 
-    private boolean isValidCRC(byte[] data, short receiveVerify) {
-        short verify = CRC16Util.calculateCRC(data);
-        return verify == receiveVerify;
+    public IMTPDecoder(int maxFrameLength) {
+        if (maxFrameLength <= 0) {
+            throw new IllegalArgumentException("maxFrameLength must be positive: " + maxFrameLength);
+        }
+        this.maxFrameLength = maxFrameLength;
+    }
+
+    @Override
+    protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
+        if (in.readableBytes() < Header.headLength()) {
+            return;
+        }
+        in.markReaderIndex();
+
+        Header header = new Header(in);
+        int bodyLength = header.getLength();
+        if (bodyLength < 0 || bodyLength > maxFrameLength) {
+            throw new CorruptedFrameException(
+                    "Invalid frame body length: " + bodyLength + " (max=" + maxFrameLength + ")");
+        }
+
+        // 剩余可读字节不足 body + 2B CRC，等待下次数据到达
+        if (in.readableBytes() < bodyLength + CRC_LENGTH) {
+            in.resetReaderIndex();
+            return;
+        }
+
+        int bodyStart = in.readerIndex();
+        short expectedCrc = CRC16Util.calculateCRC(in, bodyStart, bodyLength);
+        ByteBuf bodySlice = in.readSlice(bodyLength);
+        short receivedCrc = in.readShort();
+
+        if (expectedCrc != receivedCrc) {
+            log.warn("CRC mismatch: cmd={}, expected={}, received={}",
+                    header.getCmd(), expectedCrc, receivedCrc);
+            throw new CorruptedFrameException(
+                    "CRC mismatch: expected " + expectedCrc + ", received " + receivedCrc);
+        }
+
+        Packet packet = PacketCodec.decode(header, bodySlice);
+        packet.setVerify(receivedCrc);
+        out.add(packet);
     }
 }
