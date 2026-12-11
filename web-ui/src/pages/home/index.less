@@ -1,88 +1,178 @@
-#root {
-    height: 100vh;
-    width: 100vw;
-}
-
-html {
-    height: 100%;
-    width: 100%;
-    overflow: hidden;
-}
-
-.home-panel-tabs .ant-tabs-tabpane {
-    padding-left: 0px !important;
-}
-
-.home-panel-tabs .ant-tabs-nav-wrap .ant-tabs-nav-list {
-    margin: 0 !important;
-}
-
-.home-panel-tabs .ant-tabs-nav {
-    width: 50px;
-    background-color: #2E2E2E;
-    -webkit-app-region: drag;
-}
-
-.home-panel-tabs .ant-tabs-tab {
-    justify-content: center;
-}
-
-.frist-panel-img-icon{
-    margin-top: 20px;
-    height: 30px;
-    width: 30px;
-    -webkit-app-region: no-drag; //electron 不可拖动
-}
-
-.panel-img-icon {
-    height: 30px;
-    width: 30px;
-    -webkit-app-region: no-drag; //electron 不可拖动
-}
-
-.root-panel {
-    overflow: hidden;
-}
-
-.root-header{
-    background-color: #F5F5F5;
-}
-
-.header-sider{
-    background-color: #2E2E2E;
-    box-sizing: border-box;
-    -webkit-app-region: drag
-}
-
-.search-head-flex {
-    
-    box-sizing: border-box;
-}
-
-.chat-search {
-    height: 45%;
-    width: 80%;
-    border-radius: 5px;
-    margin-bottom: 15px;
-    background-color: #E2E2E2;
-}
-
-// 头部样式
-.header-right-name{
-    font-size: 18px;
-    font-weight: bold;
-    padding-left: 10px;
-}
-
-.close-chat {
+.oxygen-app-shell {
     display: flex;
-    justify-content: center;
-    align-items: center;
-    height: 30px;
-    width: 30px;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background-color: var(--ox-bg-chat);
+    color: var(--ox-text-primary);
+    transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-.close-chat:hover{
-    background-color: #FB7373;
+.oxygen-nav-rail {
+    width: 68px;
+    flex-shrink: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 0 16px;
+    background-color: var(--ox-bg-rail);
+    border-right: 1px solid var(--ox-border);
+    -webkit-app-region: drag;
+    user-select: none;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.oxygen-nav-top,
+.oxygen-nav-bottom {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.oxygen-user-avatar-wrap {
+    position: relative;
+    margin-bottom: 14px;
     cursor: pointer;
+    -webkit-app-region: no-drag;
+}
+
+.oxygen-user-avatar {
+    border: 2px solid var(--ox-border-strong);
+    box-shadow: var(--ox-shadow-sm);
+    background: var(--ox-bubble-self-bg);
+    font-weight: 600;
+}
+
+.oxygen-status-dot {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2.5px solid var(--ox-bg-rail);
+    transition: background-color 0.2s ease;
+
+    &--online {
+        background-color: var(--ox-online);
+    }
+
+    &--connecting {
+        background-color: var(--ox-connecting);
+        animation: oxygenPulse 1.4s ease-in-out infinite;
+    }
+
+    &--offline {
+        background-color: var(--ox-offline);
+    }
+}
+
+@keyframes oxygenPulse {
+    0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.45;
+        transform: scale(0.85);
+    }
+}
+
+.oxygen-nav-items {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.oxygen-nav-btn {
+    width: 44px;
+    height: 44px;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--ox-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+
+    &:hover {
+        background-color: var(--ox-bg-surface-hover);
+        color: var(--ox-text-primary);
+    }
+
+    &:active {
+        transform: scale(0.95);
+    }
+
+    &.is-active {
+        background-color: var(--ox-accent-soft);
+        color: var(--ox-accent-text);
+    }
+
+    &--danger:hover {
+        background-color: var(--ox-danger-soft);
+        color: var(--ox-danger);
+    }
+}
+
+.oxygen-nav-icon {
+    font-size: 20px;
+    color: inherit;
+}
+
+.oxygen-main-workspace {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    overflow: hidden;
+}
+
+.oxygen-panel-slot {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    overflow: hidden;
+}
+
+.oxygen-electron-controls {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    -webkit-app-region: no-drag;
+}
+
+.oxygen-win-btn {
+    width: 40px;
+    height: 32px;
+    border: none;
+    background: transparent;
+    color: var(--ox-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    &:hover {
+        background-color: var(--ox-bg-surface-hover);
+        color: var(--ox-text-primary);
+    }
+
+    &--close:hover {
+        background-color: var(--ox-danger);
+        color: #ffffff;
+    }
 }

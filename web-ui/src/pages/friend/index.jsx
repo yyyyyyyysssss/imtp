@@ -1,165 +1,236 @@
-import React, { useState, useEffect, forwardRef, useImperativeHandle, useRef } from 'react'
-import { Flex, Tabs, Avatar, Divider, Dropdown } from "antd"
-import femaleImg from '../../assets/img/gender_female.png'
-import maleImg from '../../assets/img/gender_male.png'
-import moreOpsImg from '../../assets/img/more_ops_icon.png'
-import userFGImg from '../../assets/img/user_fg_send_message.png'
-import './index.less'
+import React, { useState, useEffect, forwardRef, useImperativeHandle, useRef, useMemo } from 'react';
+import { Avatar, Button, Dropdown, Input } from 'antd';
+import {
+    SearchOutlined,
+    MessageOutlined,
+    MoreOutlined,
+    ManOutlined,
+    WomanOutlined,
+    UserOutlined
+} from '@ant-design/icons';
+import './index.less';
 import { useSelector, useDispatch } from 'react-redux';
 import { createUserSession, fetchUserFriends } from '../../api/ApiService';
-import { switchPanel, addSession, loadUserFriend,selectSession } from '../../redux/slices/chatSlice';
+import { switchPanel, addSession, loadUserFriend, selectSession } from '../../redux/slices/chatSlice';
 import { DeliveryMethod } from '../../enum';
 
-const Friend = forwardRef((props, ref) => {
-    const { style } = props;
+const EMPTY_LIST = [];
 
-    const userFriends = useSelector(state => state.chat.userFriends)
-
+const Friend = forwardRef((_props, ref) => {
+    const userFriends = useSelector((state) => state.chat.userFriends) || EMPTY_LIST;
     const userFriendMapRef = useRef(new Map());
+    const dispatch = useDispatch();
+    const sessions = useSelector((state) => state.chat.entities.sessions);
+    const userInfo = useSelector((state) => state.chat.userInfo);
 
-    const dispatch = useDispatch()
-
-    const sessions = useSelector(state => state.chat.entities.sessions)
-
-    const userInfo = useSelector(state => state.chat.userInfo)
-
-    const [selectTab, setSelectTab] = useState(null);
+    const [selectedId, setSelectedId] = useState(null);
+    const [searchText, setSearchText] = useState('');
 
     useEffect(() => {
         const fetchData = async () => {
-            const userFriendList = await fetchUserFriends() || []
-            dispatch(loadUserFriend(userFriendList))
-        }
-        fetchData()
+            const userFriendList = (await fetchUserFriends()) || [];
+            dispatch(loadUserFriend(userFriendList));
+        };
+        fetchData();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [])
+    }, []);
 
     useEffect(() => {
-        userFriendMapRef.current = new Map()
-        userFriends.forEach(item => userFriendMapRef.current.set(item.id, item))
-    }, [userFriends])
+        const map = new Map();
+        userFriends.forEach((item) => map.set(String(item.id), item));
+        userFriendMapRef.current = map;
+    }, [userFriends]);
 
     useImperativeHandle(ref, () => ({
-        findUserInfoByFriendId: findUserInfoByFriendId
+        findUserInfoByFriendId: (id) => userFriendMapRef.current.get(String(id))
     }));
 
-    const findUserInfoByFriendId = (id) => {
-        return userFriendMapRef.current.get(id);
-    }
+    const filteredFriends = useMemo(() => {
+        const kw = searchText.trim().toLowerCase();
+        if (!kw) {
+            return userFriends;
+        }
+        return userFriends.filter((item) => {
+            const name = (item.note || item.nickname || '').toLowerCase();
+            const acc = (item.account || '').toLowerCase();
+            return name.includes(kw) || acc.includes(kw);
+        });
+    }, [userFriends, searchText]);
+
+    const selectedFriend = useMemo(
+        () => userFriends.find((item) => String(item.id) === String(selectedId)) || null,
+        [userFriends, selectedId]
+    );
 
     const toSend = async (friendItem) => {
-        const friendId = friendItem.id
+        const friendId = friendItem.id;
         let sessionId;
-        const session = Object.values(sessions).find(s => s.receiverUserId === friendId);
+        const session = Object.values(sessions).find(
+            (s) => String(s.receiverUserId) === String(friendId)
+        );
         if (session) {
-            sessionId = session.id
+            sessionId = session.id;
         } else {
-            sessionId = await createUserSession(friendId, DeliveryMethod.SINGLE)
+            sessionId = await createUserSession(friendId, DeliveryMethod.SINGLE);
             const userSessionItem = {
                 id: sessionId,
                 userId: userInfo.id,
-                name: friendItem.note,
+                name: friendItem.note || friendItem.nickname,
                 receiverUserId: friendId,
                 avatar: friendItem.avatar,
                 deliveryMethod: DeliveryMethod.SINGLE
-            }
-            dispatch(addSession({ session: userSessionItem }))
+            };
+            dispatch(addSession({ session: userSessionItem }));
         }
-        dispatch(switchPanel({ panel: 'CHAT_PANEL',sessionId: sessionId }))
-        dispatch(selectSession({ sessionId: sessionId }))
-    }
+        dispatch(switchPanel({ panel: 'CHAT_PANEL', sessionId }));
+        dispatch(selectSession({ sessionId }));
+    };
 
     return (
-        <>
-            <Flex className='friend-root-flex' justify='center' align='center' style={{ height: '100%', width: '100%' }}>
-                <Flex gap='middle' justify='center' align='center' vertical>
-                    <div className='friend-panel-tabs' style={style}>
-                        <Tabs
-                            activeKey={selectTab}
-                            onChange={(key) => setSelectTab(key)}
-                            key="friend-tabs"
-                            className='friend-tabs'
-                            tabPosition='left'
-                            indicator={{ size: 0 }}
-                            centered
-                            tabBarGutter={0}
-                            items={userFriends.map((item, i) => {
-                                return {
-                                    label: (
-                                        <Flex align='center' justify='center' style={{ padding: '3px' }}>
-                                            <Avatar shape="square" size={50} src={item.avatar} />
-                                            <label className='friend-name'>{item.note ? item.note : item.nickname}</label>
-                                        </Flex>
-                                    ),
-                                    key: item.id,
-                                    children: (
-                                        <Flex justify='center' style={{ width: '100%' }}>
-                                            <Flex style={{ width: '50%' }} vertical>
-                                                <Flex gap="middle" className='friend-content' justify='start' style={{ width: '100%' }}>
-                                                    <div className='friend-content-div'>
-                                                        <Avatar shape="square" size={64} src={item.avatar} />
-                                                    </div>
-                                                    <Flex style={{ width: '100%' }} vertical>
-                                                        <Flex gap="small" align='center' style={{ width: '100%' }}>
-                                                            <label className='friend-content-nickname'>{item.note ? item.note : item.nickname}</label>
-                                                            <img src={item.gender === 'MALE' ? maleImg : femaleImg} style={{ width: '16px', height: '16px' }} alt='' />
-                                                            <Flex align='end' justify='end' style={{ flex: 1 }}>
-                                                                <Dropdown
-                                                                    menu={{
-                                                                        items: [
-                                                                            {
-                                                                                label: '设置备注',
-                                                                                key: '0'
-                                                                            },
-                                                                            {
-                                                                                label: '删除联系人',
-                                                                                key: '1'
-                                                                            }
-                                                                        ],
-                                                                    }}
-                                                                    trigger={['click']}
-                                                                >
-                                                                    <img onClick={(e) => e.preventDefault()} className='friend-more-ops-img' style={{ width: '16px', height: '16px' }} src={moreOpsImg} alt='' />
-                                                                </Dropdown>
-                                                            </Flex>
-                                                        </Flex>
-                                                        <label className='friend-content-label'>昵称：{item.nickname}</label>
-                                                        <label className='friend-content-label'>账号：{item.account}</label>
-                                                        <label className='friend-content-label'>地区：{item.region}</label>
-                                                    </Flex>
-                                                </Flex>
-                                                <Divider className='friend-content-divider' />
-                                                <Flex gap="middle" align='center' justify='start'>
-                                                    <div className='friend-content-div'>
-                                                        <label className='friend-content-remark-label'>备注</label>
-                                                    </div>
-                                                    <label className='friend-content-remark-value'>{item.note}</label>
-                                                </Flex>
-                                                <Divider />
-                                                <Flex gap="middle" align='center' justify='start'>
-                                                    <div className='friend-content-div'>
-                                                        <label className='friend-content-remark-label'>个性签名</label>
-                                                    </div>
-                                                    <label className='friend-content-remark-value'>{item.tagline}</label>
-                                                </Flex>
-                                                <Divider />
-                                                <Flex align='center' justify='center' style={{ marginTop: '30px' }}>
-                                                    <Flex className='friend-content-send-flex' align='center' justify='center' onClick={() => toSend(item)} vertical>
-                                                        <img className='friend-content-send-img' src={userFGImg} alt='' />
-                                                        <label className='friend-content-send-label'>发消息</label>
-                                                    </Flex>
-                                                </Flex>
-                                            </Flex>
-                                        </Flex>
-                                    )
-                                };
-                            })}
-                        />
+        <div className="oxygen-directory-layout">
+            <section className="oxygen-directory-sidebar">
+                <div className="oxygen-directory-header">
+                    <div className="oxygen-directory-title-row">
+                        <h2 className="oxygen-directory-title">联系人</h2>
+                        <span className="oxygen-directory-count">{userFriends.length}</span>
                     </div>
-                </Flex>
-            </Flex>
-        </>
+                    <Input
+                        className="oxygen-search-input"
+                        allowClear
+                        value={searchText}
+                        onChange={(e) => setSearchText(e.target.value)}
+                        placeholder="搜索联系人..."
+                        prefix={<SearchOutlined className="oxygen-search-icon" />}
+                    />
+                </div>
+
+                <div className="oxygen-directory-list">
+                    {filteredFriends.length > 0 ? (
+                        filteredFriends.map((item) => {
+                            const displayName = item.note || item.nickname;
+                            const isSelected = String(selectedId) === String(item.id);
+                            return (
+                                <div
+                                    key={item.id}
+                                    className={`oxygen-directory-item ${isSelected ? 'is-selected' : ''}`}
+                                    onClick={() => setSelectedId(item.id)}
+                                >
+                                    <Avatar
+                                        size={40}
+                                        shape="square"
+                                        src={item.avatar}
+                                        className="oxygen-directory-avatar"
+                                    >
+                                        {(displayName || '?').slice(0, 1)}
+                                    </Avatar>
+                                    <div className="oxygen-directory-item-info">
+                                        <span className="oxygen-directory-item-name">{displayName}</span>
+                                        {item.tagline && (
+                                            <span className="oxygen-directory-item-sub">{item.tagline}</span>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })
+                    ) : (
+                        <div className="oxygen-directory-empty-list">暂无匹配联系人</div>
+                    )}
+                </div>
+            </section>
+
+            <section className="oxygen-directory-detail-stage">
+                {selectedFriend ? (
+                    <div className="oxygen-profile-card">
+                        <div className="oxygen-profile-top">
+                            <Avatar
+                                size={68}
+                                shape="square"
+                                src={selectedFriend.avatar}
+                                className="oxygen-profile-avatar"
+                            >
+                                {(selectedFriend.note || selectedFriend.nickname || '?').slice(0, 1)}
+                            </Avatar>
+                            <div className="oxygen-profile-head">
+                                <div className="oxygen-profile-name-row">
+                                    <h3 className="oxygen-profile-name">
+                                        {selectedFriend.note || selectedFriend.nickname}
+                                    </h3>
+                                    {selectedFriend.gender === 'MALE' ? (
+                                        <ManOutlined className="oxygen-gender-male" />
+                                    ) : selectedFriend.gender === 'FEMALE' ? (
+                                        <WomanOutlined className="oxygen-gender-female" />
+                                    ) : null}
+                                </div>
+                                <span className="oxygen-profile-account">
+                                    账号：{selectedFriend.account || '-'}
+                                </span>
+                            </div>
+                            <Dropdown
+                                menu={{
+                                    items: [
+                                        { label: '设置备注', key: '0' },
+                                        { label: '删除联系人', key: '1', danger: true }
+                                    ]
+                                }}
+                                trigger={['click']}
+                            >
+                                <button type="button" className="oxygen-profile-more-btn">
+                                    <MoreOutlined />
+                                </button>
+                            </Dropdown>
+                        </div>
+
+                        <div className="oxygen-profile-fields">
+                            <div className="oxygen-profile-field">
+                                <span className="oxygen-profile-field-label">昵称</span>
+                                <span className="oxygen-profile-field-value">
+                                    {selectedFriend.nickname || '-'}
+                                </span>
+                            </div>
+                            <div className="oxygen-profile-field">
+                                <span className="oxygen-profile-field-label">备注</span>
+                                <span className="oxygen-profile-field-value">
+                                    {selectedFriend.note || '未设置'}
+                                </span>
+                            </div>
+                            <div className="oxygen-profile-field">
+                                <span className="oxygen-profile-field-label">地区</span>
+                                <span className="oxygen-profile-field-value">
+                                    {selectedFriend.region || '未知'}
+                                </span>
+                            </div>
+                            <div className="oxygen-profile-field">
+                                <span className="oxygen-profile-field-label">个性签名</span>
+                                <span className="oxygen-profile-field-value">
+                                    {selectedFriend.tagline || '这个人很懒，什么都没写'}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="oxygen-profile-actions">
+                            <Button
+                                type="primary"
+                                size="large"
+                                icon={<MessageOutlined />}
+                                className="oxygen-profile-primary-btn"
+                                onClick={() => toSend(selectedFriend)}
+                            >
+                                发送消息
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="oxygen-directory-empty-stage">
+                        <div className="oxygen-empty-badge">
+                            <UserOutlined />
+                        </div>
+                        <h3 className="oxygen-empty-title">联系人</h3>
+                        <p className="oxygen-empty-desc">选择左侧联系人查看资料或发起聊天</p>
+                    </div>
+                )}
+            </section>
+        </div>
     );
-})
+});
 
 export default Friend;

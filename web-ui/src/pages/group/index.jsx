@@ -1,71 +1,84 @@
-import React, { useState, useEffect, forwardRef, useRef, useImperativeHandle } from 'react'
-import { Flex, Dropdown, Tabs, Avatar, Divider } from "antd"
-import moreOpsImg from '../../assets/img/more_ops_icon.png'
-import userFGImg from '../../assets/img/user_fg_send_message.png'
-import './index.less'
+import React, { useState, useEffect, forwardRef, useRef, useImperativeHandle, useMemo } from 'react';
+import { Avatar, Button, Dropdown, Input } from 'antd';
+import {
+    SearchOutlined,
+    MessageOutlined,
+    MoreOutlined,
+    TeamOutlined
+} from '@ant-design/icons';
+import './index.less';
 import { fetchUserGroups, createUserSession } from '../../api/ApiService';
 import { useSelector, useDispatch } from 'react-redux';
 import { switchPanel, addSession, loadUserGroup, selectSession } from '../../redux/slices/chatSlice';
 import { DeliveryMethod } from '../../enum';
 
-const Group = forwardRef((props, ref) => {
+const EMPTY_LIST = [];
 
-    const { style } = props;
-
-    const dispatch = useDispatch()
-
-    const userGroups = useSelector(state => state.chat.userGroups)
-
-    const sessions = useSelector(state => state.chat.entities.sessions)
-
-    const userInfo = useSelector(state => state.chat.userInfo)
+const Group = forwardRef((_props, ref) => {
+    const dispatch = useDispatch();
+    const userGroups = useSelector((state) => state.chat.userGroups) || EMPTY_LIST;
+    const sessions = useSelector((state) => state.chat.entities.sessions);
+    const userInfo = useSelector((state) => state.chat.userInfo);
 
     const userGroupMapRef = useRef(new Map());
-
-    const [selectTab, setSelectTab] = useState(null);
+    const [selectedId, setSelectedId] = useState(null);
+    const [searchText, setSearchText] = useState('');
 
     useEffect(() => {
         const fetchData = async () => {
-            const userGroupList = await fetchUserGroups() || []
-            dispatch(loadUserGroup(userGroupList))
-        }
-        fetchData()
+            const userGroupList = (await fetchUserGroups()) || [];
+            dispatch(loadUserGroup(userGroupList));
+        };
+        fetchData();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [])
+    }, []);
 
     useEffect(() => {
-        userGroupMapRef.current = new Map()
-        for (let userGroup of userGroups) {
-            const groupId = userGroup.id
-            userGroupMapRef.current.set(groupId, { id: groupId, note: userGroup.note, avatar: userGroup.avatar })
-            const { groupUserInfos } = userGroup
-            groupUserInfos.forEach(item => userGroupMapRef.current.set(groupId + '-' + item.id, item))
+        const map = new Map();
+        for (const userGroup of userGroups) {
+            const groupId = String(userGroup.id);
+            map.set(groupId, {
+                id: userGroup.id,
+                note: userGroup.note || userGroup.groupName,
+                avatar: userGroup.avatar
+            });
+            const members = userGroup.groupUserInfos || [];
+            members.forEach((item) => map.set(`${groupId}-${item.id}`, item));
         }
-    }, [userGroups])
+        userGroupMapRef.current = map;
+    }, [userGroups]);
 
     useImperativeHandle(ref, () => ({
-        findUserInfoByGroup: findUserInfoByGroup,
-        findGroupByGroupId: findGroupByGroupId
+        findUserInfoByGroup: (groupId, friendId) =>
+            userGroupMapRef.current.get(`${groupId}-${friendId}`),
+        findGroupByGroupId: (groupId) => userGroupMapRef.current.get(String(groupId))
     }));
 
-    const findUserInfoByGroup = (groupId, friendId) => {
-        const key = groupId + '-' + friendId
-        return userGroupMapRef.current.get(key)
-    }
+    const filteredGroups = useMemo(() => {
+        const kw = searchText.trim().toLowerCase();
+        if (!kw) {
+            return userGroups;
+        }
+        return userGroups.filter((item) =>
+            (item.groupName || item.note || '').toLowerCase().includes(kw)
+        );
+    }, [userGroups, searchText]);
 
-    const findGroupByGroupId = (groupId) => {
-
-        return userGroupMapRef.current.get(groupId)
-    }
+    const selectedGroup = useMemo(
+        () => userGroups.find((item) => String(item.id) === String(selectedId)) || null,
+        [userGroups, selectedId]
+    );
 
     const handleSendMessage = async (item) => {
-        const groupId = item.id
+        const groupId = item.id;
         let sessionId;
-        const session = Object.values(sessions).find(s => s.receiverUserId === groupId);
+        const session = Object.values(sessions).find(
+            (s) => String(s.receiverUserId) === String(groupId)
+        );
         if (session) {
-            sessionId = session.id
+            sessionId = session.id;
         } else {
-            sessionId = await createUserSession(groupId, DeliveryMethod.GROUP)
+            sessionId = await createUserSession(groupId, DeliveryMethod.GROUP);
             const userSessionItem = {
                 id: sessionId,
                 userId: userInfo.id,
@@ -73,94 +86,136 @@ const Group = forwardRef((props, ref) => {
                 receiverUserId: groupId,
                 avatar: item.avatar,
                 deliveryMethod: DeliveryMethod.GROUP
-            }
-            dispatch(addSession({ session: userSessionItem }))
+            };
+            dispatch(addSession({ session: userSessionItem }));
         }
-        dispatch(switchPanel({ panel: 'CHAT_PANEL', sessionId: sessionId }))
-        dispatch(selectSession({ sessionId: sessionId }))
-    }
+        dispatch(switchPanel({ panel: 'CHAT_PANEL', sessionId }));
+        dispatch(selectSession({ sessionId }));
+    };
 
     return (
-        <>
-            <Flex className='group-root-flex' justify='center' align='center' style={{ height: '100%', width: '100%' }}>
-                <Flex gap='middle' justify='center' align='center' vertical>
-                    <div className='group-panel-tabs' style={style}>
-                        <Tabs
-                            activeKey={selectTab}
-                            onChange={(key) => setSelectTab(key)}
-                            key="group-tabs"
-                            className='group-tabs'
-                            tabPosition='left'
-                            indicator={{ size: 0 }}
-                            centered
-                            tabBarGutter={0}
-                            items={userGroups.map((item, i) => {
-                                return {
-                                    label: (
-                                        <Flex align='center' justify='center' style={{ padding: '3px' }}>
-                                            <Avatar shape="square" size={50} src={item.avatar} />
-                                            <label className='group-name'>{item.groupName}</label>
-                                        </Flex>
-                                    ),
-                                    key: item.id,
-                                    children: (
-                                        <Flex justify='center' style={{ width: '100%' }}>
-                                            <Flex style={{ width: '50%' }} vertical>
-                                                <Flex gap="middle" className='group-content' justify='start' style={{ width: '100%' }}>
-                                                    <div className='group-content-div'>
-                                                        <Avatar shape="square" size={64} src={item.avatar} />
-                                                    </div>
-                                                    <Flex style={{ width: '100%' }} vertical>
-                                                        <Flex gap="small" align='center' style={{ width: '100%' }}>
-                                                            <label className='group-content-nickname'>{item.groupName}</label>
-                                                            <Flex align='end' justify='end' style={{ flex: 1 }}>
-                                                                <Dropdown
-                                                                    menu={{
-                                                                        items: [
-                                                                            {
-                                                                                label: '设置备注',
-                                                                                key: '0'
-                                                                            },
-                                                                            {
-                                                                                label: '删除群聊',
-                                                                                key: '1'
-                                                                            }
-                                                                        ],
-                                                                    }}
-                                                                    trigger={['click']}
-                                                                >
-                                                                    <img className='group-more-ops-img' style={{ width: '16px', height: '16px' }} src={moreOpsImg} alt='' />
-                                                                </Dropdown>
-                                                            </Flex>
-                                                        </Flex>
-                                                        <label className='group-content-label'>昵称：{item.groupName}</label>
-                                                    </Flex>
-                                                </Flex>
-                                                <Divider className='group-content-divider' />
-                                                <Flex gap="middle" align='center' justify='start'>
-                                                    <div className='group-content-div'>
-                                                        <label className='group-content-remark-label'>备注</label>
-                                                    </div>
-                                                    <label className='group-content-remark-value'>{item.groupName}</label>
-                                                </Flex>
-                                                <Divider />
-                                                <Flex align='center' justify='center' style={{ marginTop: '30px' }}>
-                                                    <Flex className='group-content-send-flex' align='center' justify='center' onClick={() => handleSendMessage(item)} vertical>
-                                                        <img className='group-content-send-img' src={userFGImg} alt='' />
-                                                        <label className='group-content-send-label'>发消息</label>
-                                                    </Flex>
-                                                </Flex>
-                                            </Flex>
-                                        </Flex>
-                                    )
-                                };
-                            })}
-                        />
+        <div className="oxygen-directory-layout">
+            <section className="oxygen-directory-sidebar">
+                <div className="oxygen-directory-header">
+                    <div className="oxygen-directory-title-row">
+                        <h2 className="oxygen-directory-title">群组</h2>
+                        <span className="oxygen-directory-count">{userGroups.length}</span>
                     </div>
-                </Flex>
-            </Flex>
-        </>
+                    <Input
+                        className="oxygen-search-input"
+                        allowClear
+                        value={searchText}
+                        onChange={(e) => setSearchText(e.target.value)}
+                        placeholder="搜索群聊..."
+                        prefix={<SearchOutlined className="oxygen-search-icon" />}
+                    />
+                </div>
+
+                <div className="oxygen-directory-list">
+                    {filteredGroups.length > 0 ? (
+                        filteredGroups.map((item) => {
+                            const isSelected = String(selectedId) === String(item.id);
+                            const memberCount = item.groupUserInfos?.length || 0;
+                            return (
+                                <div
+                                    key={item.id}
+                                    className={`oxygen-directory-item ${isSelected ? 'is-selected' : ''}`}
+                                    onClick={() => setSelectedId(item.id)}
+                                >
+                                    <Avatar
+                                        size={40}
+                                        shape="square"
+                                        src={item.avatar}
+                                        className="oxygen-directory-avatar"
+                                    >
+                                        {(item.groupName || '群').slice(0, 1)}
+                                    </Avatar>
+                                    <div className="oxygen-directory-item-info">
+                                        <span className="oxygen-directory-item-name">{item.groupName}</span>
+                                        <span className="oxygen-directory-item-sub">{memberCount} 位成员</span>
+                                    </div>
+                                </div>
+                            );
+                        })
+                    ) : (
+                        <div className="oxygen-directory-empty-list">暂无匹配群聊</div>
+                    )}
+                </div>
+            </section>
+
+            <section className="oxygen-directory-detail-stage">
+                {selectedGroup ? (
+                    <div className="oxygen-profile-card">
+                        <div className="oxygen-profile-top">
+                            <Avatar
+                                size={68}
+                                shape="square"
+                                src={selectedGroup.avatar}
+                                className="oxygen-profile-avatar"
+                            >
+                                {(selectedGroup.groupName || '群').slice(0, 1)}
+                            </Avatar>
+                            <div className="oxygen-profile-head">
+                                <h3 className="oxygen-profile-name">{selectedGroup.groupName}</h3>
+                                <span className="oxygen-profile-account">
+                                    群成员：{selectedGroup.groupUserInfos?.length || 0} 人
+                                </span>
+                            </div>
+                            <Dropdown
+                                menu={{
+                                    items: [
+                                        { label: '设置备注', key: '0' },
+                                        { label: '退出群聊', key: '1', danger: true }
+                                    ]
+                                }}
+                                trigger={['click']}
+                            >
+                                <button type="button" className="oxygen-profile-more-btn">
+                                    <MoreOutlined />
+                                </button>
+                            </Dropdown>
+                        </div>
+
+                        {selectedGroup.groupUserInfos?.length > 0 && (
+                            <div className="oxygen-group-members">
+                                <span className="oxygen-group-members-title">成员列表</span>
+                                <div className="oxygen-group-members-grid">
+                                    {selectedGroup.groupUserInfos.slice(0, 12).map((member) => (
+                                        <div key={member.id} className="oxygen-group-member-chip">
+                                            <Avatar size={28} src={member.avatar}>
+                                                {(member.note || member.nickname || '?').slice(0, 1)}
+                                            </Avatar>
+                                            <span>{member.note || member.nickname}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="oxygen-profile-actions">
+                            <Button
+                                type="primary"
+                                size="large"
+                                icon={<MessageOutlined />}
+                                className="oxygen-profile-primary-btn"
+                                onClick={() => handleSendMessage(selectedGroup)}
+                            >
+                                进入群聊
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="oxygen-directory-empty-stage">
+                        <div className="oxygen-empty-badge">
+                            <TeamOutlined />
+                        </div>
+                        <h3 className="oxygen-empty-title">群组</h3>
+                        <p className="oxygen-empty-desc">选择左侧群聊查看成员或进入对话</p>
+                    </div>
+                )}
+            </section>
+        </div>
     );
-})
+});
 
 export default Group;

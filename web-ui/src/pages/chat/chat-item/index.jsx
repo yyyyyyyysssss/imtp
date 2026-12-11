@@ -1,15 +1,15 @@
-import { Flex, Layout } from "antd";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Avatar, Tooltip } from 'antd';
+import { PhoneOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import { useDispatch, useSelector } from 'react-redux';
 import { fetchMessageByUserSessionId } from '../../../api/ApiService';
 import ChatItemFooter from '../../../components/chat-item-footer';
 import MessageList from '../../../components/message-list';
-import { DEFAULT_FIRST_ITEM_INDEX, loadMessage } from '../../../redux/slices/chatSlice';
+import { DEFAULT_FIRST_ITEM_INDEX, loadMessage, startVoiceCall } from '../../../redux/slices/chatSlice';
+import { CallOperation, CallType, DeliveryMethod } from '../../../enum';
 import './index.less';
-import ChatItemRightClickMenu from "../../../components/chat-item-right-click-menu";
-import ChatItemContentFooter from "../../../components/chat-item-content-footer";
+import ChatItemRightClickMenu from '../../../components/chat-item-right-click-menu';
 
-const { Content } = Layout;
 const PAGE_SIZE = 20;
 
 const ChatItem = React.memo(({ sessionId }) => {
@@ -26,10 +26,7 @@ const ChatItem = React.memo(({ sessionId }) => {
     const loadingMoreRef = useRef(false);
     const [loadingMore, setLoadingMore] = useState(false);
 
-    const [contentFooter, setContentFooter] = useState({
-        height: 0,
-        attr: null
-    });
+    const [quoteMessageId, setQuoteMessageId] = useState(null);
 
     // 初始加载会话历史消息
     useEffect(() => {
@@ -46,9 +43,7 @@ const ChatItem = React.memo(({ sessionId }) => {
                 const messageList = data?.list || [];
                 const total = Number(data?.total || 0);
                 const nextHasMore =
-                    total > 0
-                        ? total > messageList.length
-                        : messageList.length >= PAGE_SIZE;
+                    total > 0 ? total > messageList.length : messageList.length >= PAGE_SIZE;
                 const newMessageList = messageList.map((item) => ({
                     ...item,
                     self: String(userInfo.id) === String(item.senderUserId)
@@ -72,7 +67,7 @@ const ChatItem = React.memo(({ sessionId }) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sessionId]);
 
-    // 向上滚动加载更早的历史消息（带并发互斥锁与 hasMore 守卫）
+    // 向上滚动加载更早的历史消息
     const loadMoreData = useCallback(async () => {
         if (loadingMoreRef.current || !hasMore || !prevMsgId) {
             return;
@@ -84,9 +79,7 @@ const ChatItem = React.memo(({ sessionId }) => {
             const messageList = data?.list || [];
             const total = Number(data?.total || 0);
             const nextHasMore =
-                total > 0
-                    ? total > messageList.length
-                    : messageList.length >= PAGE_SIZE;
+                total > 0 ? total > messageList.length : messageList.length >= PAGE_SIZE;
             const newMessageList = messageList.map((item) => ({
                 ...item,
                 self: String(userInfo.id) === String(item.senderUserId)
@@ -138,100 +131,121 @@ const ChatItem = React.memo(({ sessionId }) => {
         });
     }, []);
 
-    const handleBeforeRightMenu = useCallback(() => {
-        setRightMenu({
-            visible: false,
-            x: 0,
-            y: 0,
-            messageId: null,
-            index: null
-        });
+    const handleAfterRightMenu = useCallback(() => {}, []);
+
+    const openQuote = useCallback((msgId) => {
+        setQuoteMessageId(msgId);
     }, []);
 
-    const handleAfterRightMenu = useCallback(() => {
-        // react-virtuoso 自动通过 ResizeObserver 重排，无需清除高度缓存
+    const closeQuote = useCallback(() => {
+        setQuoteMessageId(null);
     }, []);
 
-    const openContentFooter = useCallback((attr, footerHeight = 64) => {
-        setContentFooter({
-            height: footerHeight,
-            attr
-        });
-    }, []);
-
-    const closeContentFooter = useCallback(() => {
-        setContentFooter({
-            height: 0,
-            attr: null
-        });
-    }, []);
+    const handleStartCall = useCallback(
+        (callType) => {
+            dispatch(
+                startVoiceCall({
+                    sessionId: session.id,
+                    callOperation: CallOperation.INVITE,
+                    callType
+                })
+            );
+        },
+        [dispatch, session?.id]
+    );
 
     if (!session) {
         return null;
     }
 
+    const isGroup = session.deliveryMethod === DeliveryMethod.GROUP;
+
     return (
-        <>
-            <div style={{ width: '100%', height: '100%' }}>
-                <Content style={{ height: '100%' }}>
-                    <Layout style={{ height: '100%' }}>
-                        {/* 聊天内容展示 */}
-                        <Content
-                            onContextMenu={(event) => event.preventDefault()}
-                            className="content-chat"
-                            style={{ height: '62%' }}
+        <div className="oxygen-chat-room">
+            {/* 顶部会话栏 */}
+            <header className="oxygen-room-header">
+                <div className="oxygen-room-header-left">
+                    <Avatar
+                        size={38}
+                        src={session.avatar}
+                        shape="square"
+                        className="oxygen-room-avatar"
+                    >
+                        {(session.name || '?').slice(0, 1)}
+                    </Avatar>
+                    <div className="oxygen-room-title-group">
+                        <div className="oxygen-room-title-row">
+                            <span className="oxygen-room-title">{session.name}</span>
+                            <span className="oxygen-room-tag">{isGroup ? '群聊' : '私聊'}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="oxygen-room-header-actions">
+                    <Tooltip title="语音通话">
+                        <button
+                            type="button"
+                            className="oxygen-header-icon-btn"
+                            onClick={() => handleStartCall(CallType.VOICE)}
+                            aria-label="语音通话"
                         >
-                            <Flex flex={1} style={{ height: '100%', minHeight: 0 }} vertical>
-                                <MessageList
-                                    messages={messages}
-                                    firstItemIndex={firstItemIndex}
-                                    hasMore={hasMore}
-                                    loadingMore={loadingMore}
-                                    ready={messageInit}
-                                    onLoadMore={loadMoreData}
-                                    onMessageContextMenu={handleContextMenu}
-                                />
-                                {contentFooter.height > 0 && (
-                                    <div
-                                        style={{
-                                            height: contentFooter.height,
-                                            flexShrink: 0,
-                                            boxShadow: '0 -5px 10px rgba(0, 0, 0, 0.06)',
-                                            textAlign: 'center'
-                                        }}
-                                    >
-                                        <ChatItemContentFooter
-                                            messageId={contentFooter.attr}
-                                            closeContentFooter={closeContentFooter}
-                                        />
-                                    </div>
-                                )}
-                            </Flex>
-                        </Content>
-                        <Content style={{ height: '38%' }}>
-                            <ChatItemFooter
-                                session={session}
-                                messageId={contentFooter.attr}
-                                closeContentFooter={closeContentFooter}
-                            />
-                        </Content>
-                    </Layout>
-                </Content>
-                {rightMenu.visible && (
-                    <ChatItemRightClickMenu
-                        messageId={rightMenu.messageId}
-                        index={rightMenu.index}
-                        sessionId={sessionId}
-                        x={rightMenu.x}
-                        y={rightMenu.y}
-                        openContentFooter={openContentFooter}
-                        onBefore={handleBeforeRightMenu}
-                        onAfter={handleAfterRightMenu}
-                        close={handleRightMenuClose}
-                    />
-                )}
+                            <PhoneOutlined />
+                        </button>
+                    </Tooltip>
+                    <Tooltip title="视频通话">
+                        <button
+                            type="button"
+                            className="oxygen-header-icon-btn"
+                            onClick={() => handleStartCall(CallType.VIDEO)}
+                            aria-label="视频通话"
+                        >
+                            <VideoCameraOutlined />
+                        </button>
+                    </Tooltip>
+                </div>
+            </header>
+
+            {/* 消息流主区（占 ~78% 纵向空间） */}
+            <div
+                className="oxygen-room-messages"
+                onContextMenu={(event) => event.preventDefault()}
+            >
+                <MessageList
+                    sessionId={sessionId}
+                    messages={messages}
+                    firstItemIndex={firstItemIndex}
+                    hasMore={hasMore}
+                    loadingMore={loadingMore}
+                    ready={messageInit}
+                    onLoadMore={loadMoreData}
+                    onMessageContextMenu={handleContextMenu}
+                    onQuoteMessage={openQuote}
+                />
             </div>
-        </>
+
+            {/* 底部悬浮输入卡片 */}
+            <div className="oxygen-room-composer">
+                <ChatItemFooter
+                    session={session}
+                    messageId={quoteMessageId}
+                    closeContentFooter={closeQuote}
+                />
+            </div>
+
+            {rightMenu.visible && (
+                <ChatItemRightClickMenu
+                    messageId={rightMenu.messageId}
+                    index={rightMenu.index}
+                    sessionId={sessionId}
+                    x={rightMenu.x}
+                    y={rightMenu.y}
+                    openContentFooter={openQuote}
+                    onBefore={handleRightMenuClose}
+                    onAfter={handleAfterRightMenu}
+                    close={handleRightMenuClose}
+                />
+            )}
+        </div>
     );
 });
 

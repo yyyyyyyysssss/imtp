@@ -1,140 +1,179 @@
-.ant-layout-sider-children {
-    background-color: #F5F5F5;
-}
-
-/* 滚动条整体 */
-::-webkit-scrollbar {
-    width: 5px;
-}
-
-/* 滚动条轨道 */
-::-webkit-scrollbar-track {
-    background: #f1f1f1;
-    /* 轨道背景色 */
-    border-radius: 10px;
-    /* 轨道圆角 */
-}
-
-/* 滚动条滑块 */
-::-webkit-scrollbar-thumb {
-    background: #D2D2D2;
-    /* 滑块背景色 */
-    border-radius: 10px;
-    /* 滑块圆角 */
-}
-
-/* 滚动条滑块悬停 */
-::-webkit-scrollbar-thumb:hover {
-    background: #BABABA;
-    /* 滑块悬停背景色 */
-}
-
-.ant-list-item-meta {
-    text-align: left;
-}
-
-.ant-list-item-meta-avatar {
-    margin-left: 10px;
-}
-
-.ant-list-item-meta-description {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: block;
-    color: Grey;
-    width: 70%;
-    min-width: 1px;
-    cursor: default;
-}
-
-.ant-list-item:hover {
-    background-color: #DDDAD9;
-}
-
-.ant-list-item:hover:empty {
-    background-color: #F5F5F5;
-}
-
-.ant-list-item-selected {
-    background-color: #C8C6C5;
-}
-
-.ant-list-item-no-selected {
-    background-color: transparent;
-}
-
-.root-layout {
-    overflow: 'hidden';
-}
-
-//整体
-.home-panel-tabs .chat-panel-tabs .ant-tabs {
+.oxygen-chat-layout {
+    display: flex;
+    width: 100%;
     height: 100%;
+    overflow: hidden;
+    background-color: var(--ox-bg-chat);
 }
 
-//左侧
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav {
-    width: 25%;
-    min-width: 200px;
-    background-color: #F5F5F5;
-    overflow: hidden;
-    border-right: 1px solid lightgray;
+.oxygen-chat-sidebar {
+    width: 296px;
+    flex-shrink: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--ox-bg-sidebar);
+    border-right: 1px solid var(--ox-border);
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.oxygen-sidebar-header {
+    padding: 18px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    border-bottom: 1px solid var(--ox-border);
+    -webkit-app-region: drag;
+}
+
+.oxygen-sidebar-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px;
+}
+
+.oxygen-sidebar-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ox-text-primary);
+}
+
+.oxygen-sidebar-count {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: var(--ox-bg-pill);
+    color: var(--ox-text-secondary);
+}
+
+.oxygen-search-input {
+    -webkit-app-region: no-drag;
+    background-color: var(--ox-bg-input) !important;
+    border: 1px solid transparent !important;
+    border-radius: 10px !important;
+    padding: 6px 10px !important;
+    box-shadow: none !important;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+
+    input {
+        background-color: transparent !important;
+        color: var(--ox-text-primary) !important;
+        font-size: 13px;
+
+        &::placeholder {
+            color: var(--ox-text-muted) !important;
+        }
+    }
+
+    &:hover,
+    &:focus-within {
+        border-color: var(--ox-accent-border) !important;
+        background-color: var(--ox-bg-surface) !important;
+    }
+}
+
+.oxygen-search-icon {
+    color: var(--ox-text-muted);
+    font-size: 13px;
+}
+
+.oxygen-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     -webkit-app-region: no-drag;
 }
 
-//左侧列表
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav .ant-tabs-nav-list {
-    height: 100%;
-    overflow: hidden;
-    scrollbar-gutter: stable;
-    margin-top: 0px;
+.oxygen-filter-pill {
+    border: none;
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: transparent;
+    color: var(--ox-text-secondary);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    &:hover {
+        background-color: var(--ox-bg-surface-hover);
+        color: var(--ox-text-primary);
+    }
+
+    &.is-active {
+        background-color: var(--ox-accent-soft);
+        color: var(--ox-accent-text);
+        font-weight: 600;
+    }
 }
 
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav .ant-tabs-nav-list:hover {
+.oxygen-session-list {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    padding: 8px 0 12px;
+    scrollbar-gutter: stable;
 }
 
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav .ant-tabs-nav-list .ant-tabs-tab {
-    margin-left: -15px !important;
-    justify-content: left;
-    text-align: start !important;
-    padding-right: 0px !important;
+.oxygen-session-empty {
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ox-text-muted);
+    font-size: 13px;
+    user-select: none;
 }
 
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav .ant-tabs-nav-list .ant-tabs-tab .ant-tabs-tab-btn {
-    width: 100% !important;
-}
-
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav .ant-tabs-nav-list .ant-tabs-tab:hover {
-    background-color: #DDDAD9;
-}
-
-//当前活动的tab
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav .ant-tabs-nav-list .ant-tabs-tab-active {
-    background-color: #C8C6C5;
-}
-
-//底部滚动按钮隐藏
-.home-panel-tabs .chat-panel-tabs .ant-tabs-nav .ant-tabs-nav-operations {
-    display: none;
-}
-
-//右侧内容
-.home-panel-tabs .chat-panel-tabs .ant-tabs-content-holder {
-    background-color: #F5F5F5;
-}
-
-.ant-tabs-left >.ant-tabs-content-holder, :where(.css-dev-only-do-not-override-1v5z42l).ant-tabs-left >div>.ant-tabs-content-holder{
-    margin-left: 0px !important;
-    border-left: none !important;
-}
-
-
-.home-panel-tabs .chat-panel-tabs .ant-tabs-content-holder .ant-tabs-content {
+.oxygen-chat-stage {
+    flex: 1;
+    min-width: 0;
     height: 100%;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--ox-bg-chat);
+    overflow: hidden;
+    transition: background-color 0.2s ease;
 }
 
-.home-panel-tabs .chat-panel-tabs .ant-tabs-content-holder .ant-tabs-content .ant-tabs-tabpane {
-    height: 100%;
+.oxygen-chat-empty-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    user-select: none;
+    padding: 32px;
+}
+
+.oxygen-empty-badge {
+    width: 64px;
+    height: 64px;
+    border-radius: 20px;
+    background: var(--ox-accent-soft);
+    color: var(--ox-accent-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    box-shadow: var(--ox-shadow-sm);
+}
+
+.oxygen-empty-title {
+    margin: 4px 0 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ox-text-primary);
+}
+
+.oxygen-empty-desc {
+    margin: 0;
+    font-size: 13px;
+    color: var(--ox-text-muted);
 }

@@ -1,14 +1,174 @@
+.ox-quote {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    min-width: 0;
+    border-radius: 9px;
+    text-align: left;
+    user-select: none;
+}
 
-.quote-content-div-name{
+.ox-quote-bar {
+    width: 3px;
+    flex-shrink: 0;
+    border-radius: 999px;
+}
+
+.ox-quote-thumb {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    overflow: hidden;
+    align-self: center;
+    background-color: rgba(0, 0, 0, 0.12);
+
+    img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+}
+
+.ox-quote-thumb-play {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     font-size: 14px;
-    color: gray;
+    color: #ffffff;
+    background: rgba(0, 0, 0, 0.35);
+}
+
+.ox-quote-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+}
+
+.ox-quote-author {
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.quote-content-div-content{
-    font-size: 14px;
-    color: gray;
-    white-space: nowrap;
+.ox-quote-text {
+    font-size: 12px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
     text-overflow: ellipsis;
+    word-break: break-word;
+}
+
+.ox-quote-media-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    line-height: 1.35;
+    min-width: 0;
+}
+
+.ox-quote-filename {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 1. 内嵌在自己发送的蓝/靛蓝气泡顶部 */
+.ox-quote--bubble-self {
+    padding: 6px 10px 6px 8px;
+    margin-bottom: 6px;
+    background-color: rgba(255, 255, 255, 0.16);
+
+    .ox-quote-bar {
+        background-color: rgba(255, 255, 255, 0.85);
+    }
+
+    .ox-quote-author {
+        color: rgba(255, 255, 255, 0.96);
+    }
+
+    .ox-quote-text,
+    .ox-quote-media-label {
+        color: rgba(255, 255, 255, 0.8);
+    }
+}
+
+/* 2. 内嵌在对方发送的白/深灰气泡顶部 */
+.ox-quote--bubble-other {
+    padding: 6px 10px 6px 8px;
+    margin-bottom: 6px;
+    background-color: var(--ox-quote-bg);
+
+    .ox-quote-bar {
+        background-color: var(--ox-accent);
+    }
+
+    .ox-quote-author {
+        color: var(--ox-accent-text);
+    }
+
+    .ox-quote-text,
+    .ox-quote-media-label {
+        color: var(--ox-text-secondary);
+    }
+}
+
+/* 3. 独立显示在图片/视频/文件等非文本消息上方 */
+.ox-quote--standalone {
+    max-width: min(360px, 60vw);
+    padding: 6px 10px 6px 8px;
+    background-color: var(--ox-bg-surface);
+    border: 1px solid var(--ox-border);
+    box-shadow: var(--ox-shadow-sm);
+
+    .ox-quote-bar {
+        background-color: var(--ox-accent);
+    }
+
+    .ox-quote-author {
+        color: var(--ox-accent-text);
+    }
+
+    .ox-quote-text,
+    .ox-quote-media-label {
+        color: var(--ox-text-secondary);
+    }
+}
+
+/* 4. 输入框上方的引用回复预览条 */
+.ox-quote--composer {
+    flex: 1;
+    padding: 2px 4px 2px 0;
+    background: transparent;
+
+    .ox-quote-bar {
+        background-color: var(--ox-accent);
+    }
+
+    .ox-quote-author {
+        color: var(--ox-accent-text);
+    }
+
+    .ox-quote-text {
+        -webkit-line-clamp: 1;
+        color: var(--ox-text-secondary);
+    }
+
+    .ox-quote-media-label {
+        color: var(--ox-text-secondary);
+    }
 }

@@ -1,70 +1,144 @@
-.content-toolbar {
-    border-top: 1px solid lightgray;
-}
-
-.content-footer {
-    text-align: right;
+.oxygen-composer-card {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--ox-bg-composer);
+    border: 1px solid var(--ox-border);
+    border-radius: 16px;
+    box-shadow: var(--ox-shadow-sm);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.2s ease;
+
+    &:focus-within {
+        border-color: var(--ox-accent-border);
+        box-shadow: var(--ox-shadow-md);
+    }
 }
 
-.div-Picker {
-    position: absolute;
-    top: 29%;
-    left: 10%;
-    transform: translate(-50%, -50%);
+.oxygen-composer-quote-bar {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--ox-border);
+    background-color: var(--ox-quote-bg);
+    border-radius: 15px 15px 0 0;
 }
 
-.content-footer-send-button {
-    background-color: #E9E9E9;
-    width: 100px;
-    height: 30px;
-    color: #07C160;
-    margin-right: 30px;
+.oxygen-composer-editor-wrap {
+    padding: 10px 14px 4px;
 }
 
-.content-footer-send-button:hover {
-    background-color: #D2D2D2 !important;
-    color: #07C160 !important;
-    border: 0;
+.oxygen-composer-editor {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
 }
-
-.content-text-area {
-    background-color: transparent;
-}
-
 
 .tiptap {
-    flex-grow: 1;
+    min-height: 46px;
+    max-height: 136px;
     overflow-y: auto;
     outline: none;
-    padding-left: 20px;
-    padding-right: 10px;
-    font-size: 16px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--ox-text-primary);
     scrollbar-gutter: stable;
 
-    img {
-        display: inline;
-        height: auto;
-        margin: 1.5rem 0;
-        max-width: 100%;
+    p {
+        margin: 0 0 4px;
 
-        &.ProseMirror-selectednode {
-            outline: 3px solid var(--purple);
+        &:last-child {
+            margin-bottom: 0;
         }
     }
 
-    ;
+    img {
+        display: inline-block;
+        max-width: 120px;
+        height: auto;
+        border-radius: 8px;
+        margin: 4px 4px 4px 0;
 
-    p {
-        margin-top: 5px;
+        &.ProseMirror-selectednode {
+            outline: 2px solid var(--ox-accent);
+        }
     }
 }
 
-img.tiptap-image {
-    max-width: 100px;
-    height: auto;
+.oxygen-composer-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px 8px;
 }
 
-.tiptap:hover {
-    overflow: auto;
+.oxygen-composer-tools-left {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.oxygen-emoji-popover {
+    position: absolute;
+    bottom: calc(100% + 12px);
+    left: 0;
+    z-index: 60;
+    border-radius: 12px;
+    box-shadow: var(--ox-shadow-lg);
+}
+
+.oxygen-composer-icon-btn {
+    width: 34px;
+    height: 34px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--ox-text-secondary);
+    font-size: 17px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover,
+    &.is-active {
+        background-color: var(--ox-bg-surface-hover);
+        color: var(--ox-accent-text);
+    }
+}
+
+.oxygen-composer-tools-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.oxygen-composer-hint {
+    font-size: 11px;
+    color: var(--ox-text-muted);
+    user-select: none;
+}
+
+.oxygen-send-btn {
+    height: 34px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 10px;
+    background: var(--ox-bubble-self-bg);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    box-shadow: var(--ox-shadow-sm);
+    transition: filter 0.15s ease, transform 0.12s ease;
+
+    &:hover {
+        filter: brightness(1.06);
+    }
+
+    &:active {
+        transform: scale(0.97);
+    }
 }

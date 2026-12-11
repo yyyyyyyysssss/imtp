@@ -1,16 +1,28 @@
-.close-div{
+.oxygen-quote-preview-inner {
     display: flex;
     align-items: center;
-    justify-content: center;
-    cursor: 'pointer';
-    padding: 5px;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
 }
 
-.close-div:hover{
-    display: flex;
+.oxygen-quote-close-btn {
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ox-text-muted);
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    cursor: 'pointer';
-    padding: 5px;
-    background-color: #DDDAD9;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+        background-color: var(--ox-bg-surface-hover);
+        color: var(--ox-text-primary);
+    }
 }

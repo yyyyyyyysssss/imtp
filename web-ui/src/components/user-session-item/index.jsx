@@ -1,135 +1,136 @@
-import React, { useEffect, useRef } from 'react';
-import './index.less'
-import { Avatar, Badge, Flex } from "antd";
+import React, { useMemo } from 'react';
+import './index.less';
+import { Avatar, Popconfirm, Tooltip } from 'antd';
+import { DeleteOutlined, TeamOutlined } from '@ant-design/icons';
 import { useSelector, useDispatch } from 'react-redux';
 import { DeliveryMethod, MessageType } from '../../enum';
 import { formatChatDate } from '../../utils';
-import { useSwipeable } from 'react-swipeable';
 import { removeSession } from '../../redux/slices/chatSlice';
 import { deleteUserSessionById } from '../../api/ApiService';
 
-const UserSessionItem = React.memo(({ sessionId }) => {
+const UserSessionItem = React.memo(({ sessionId, selected = false, onSelect }) => {
+    const dispatch = useDispatch();
+    const session = useSelector((state) => state.chat.entities.sessions[sessionId]);
 
-    const dispatch = useDispatch()
+    const {
+        name,
+        avatar,
+        lastMsgType,
+        lastUserName,
+        lastMsgContent,
+        lastMsgTime,
+        deliveryMethod,
+        unreadMessageCount
+    } = session || {};
 
-    const session = useSelector(state => state.chat.entities.sessions[sessionId])
-
-    const { name, avatar, lastMsgType, lastUserName, lastMsgContent, lastMsgTime, deliveryMethod, unreadMessageCount } = session || {}
-
-    const [showDelete, setShowDelete] = React.useState(false);
-    const deleteRef = useRef()
-    useEffect(() => {
-        const handleClickOutside = (event) => {
-            if (deleteRef.current && !deleteRef.current.contains(event.target)) {
-                setShowDelete(false)
-            }
+    const previewText = useMemo(() => {
+        let content = '';
+        switch (lastMsgType) {
+            case MessageType.TEXT_MESSAGE:
+                content = lastMsgContent || '';
+                break;
+            case MessageType.IMAGE_MESSAGE:
+                content = '[图片]';
+                break;
+            case MessageType.VOICE_MESSAGE:
+                content = '[语音]';
+                break;
+            case MessageType.VIDEO_MESSAGE:
+                content = '[视频]';
+                break;
+            case MessageType.FILE_MESSAGE:
+                content = '[文件]';
+                break;
+            case MessageType.VOICE_CALL_MESSAGE:
+                content = '[语音通话]';
+                break;
+            case MessageType.VIDEO_CALL_MESSAGE:
+                content = '[视频通话]';
+                break;
+            default:
+                content = lastMsgContent || '';
+                break;
         }
-        // 绑定事件监听器
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => {
-            // 组件卸载时移除事件监听器
-            document.removeEventListener('mousedown', handleClickOutside);
+        if (content && deliveryMethod === DeliveryMethod.GROUP && lastUserName) {
+            return `${lastUserName}: ${content}`;
         }
-    }, [])
+        return content || '暂无消息';
+    }, [lastMsgType, lastMsgContent, deliveryMethod, lastUserName]);
 
+    const handleDelete = (e) => {
+        e?.stopPropagation();
+        dispatch(removeSession({ sessionId }));
+        deleteUserSessionById(sessionId);
+    };
 
-    const swipeableHandlers = useSwipeable({
-        onSwipedLeft: () => {
-            setShowDelete(true)
-        },
-        onSwipedRight: () => {
-            setShowDelete(false)
-        },
-        trackMouse: true, //允许鼠标操作
-
-    })
-
-    let messageContent;
-    switch (lastMsgType) {
-        case MessageType.TEXT_MESSAGE:
-            messageContent = lastMsgContent
-            break
-        case MessageType.IMAGE_MESSAGE:
-            messageContent = '[图片]'
-            break
-        case MessageType.VOICE_MESSAGE:
-            messageContent = '[语音]'
-            break
-        case MessageType.VIDEO_MESSAGE:
-            messageContent = '[视频]'
-            break
-        case MessageType.FILE_MESSAGE:
-            messageContent = '[文件]'
-            break
-        case MessageType.VOICE_CALL_MESSAGE:
-            messageContent = '[语音通话]'
-            break
-        case MessageType.VIDEO_CALL_MESSAGE:
-            messageContent = '[视频通话]'
-            break
-    }
-    if (messageContent && deliveryMethod === DeliveryMethod.GROUP) {
-        messageContent = lastUserName + ': ' + messageContent
-    }
-
-    const deleteSession = (e) => {
-        //阻止事件传播 避免选中会话
-        e.stopPropagation()
-        //从全局状态中移除该会话
-        dispatch(removeSession({ sessionId: sessionId }))
-        //调接口删除会话
-        deleteUserSessionById(sessionId)
-    }
+    const isGroup = deliveryMethod === DeliveryMethod.GROUP;
 
     return (
         <div
-            {...swipeableHandlers}
-            style={{
-                position: 'relative',
-                overflow: 'hidden',
-                width: '100%',
-                padding: '3px',
+            className={`oxygen-session-card ${selected ? 'is-selected' : ''}`}
+            onClick={() => onSelect?.(sessionId)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    onSelect?.(sessionId);
+                }
             }}
         >
-            <Flex flex={1} style={{ transition: 'transform 0.3s', transform: showDelete ? 'translateX(-60px)' : 'translateX(0)' }}>
-                <Badge style={{ userSelect: 'none', marginTop: '7px', marginRight: '4px' }} count={unreadMessageCount}><Avatar style={{ userSelect: 'none' }} size={50} shape="square" src={avatar} /></Badge>
-                <Flex justify='space-between' style={{ width: '100%', marginLeft: '7px' }} vertical>
-                    <Flex justify='space-between'>
-                        <span className='user-session-name'>{name}</span>
-                        <span className='user-session-time'>{formatChatDate(lastMsgTime)}</span>
-                    </Flex>
-                    <Flex justify='space-between'>
-                        <span className='user-session-lastMsg'>
-                            {messageContent}
-                        </span>
-                    </Flex>
-                </Flex>
-            </Flex>
-            {showDelete && (
-                <div
-                    ref={deleteRef}
-                    onClick={deleteSession}
-                    style={{
-                        position: 'absolute',
-                        right: 6,
-                        top: 0,
-                        width: '60px',
-                        height: '100%',
-                        backgroundColor: 'red',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        textAlign: 'center',
-                        color: 'white',
-                        userSelect: 'none'
-                    }}
+            <div className="oxygen-session-avatar-wrap">
+                <Avatar
+                    size={44}
+                    src={avatar}
+                    shape="square"
+                    className="oxygen-session-avatar"
                 >
-                    删除
+                    {(name || '?').slice(0, 1)}
+                </Avatar>
+                {isGroup && (
+                    <span className="oxygen-session-group-chip" title="群聊">
+                        <TeamOutlined />
+                    </span>
+                )}
+            </div>
+
+            <div className="oxygen-session-body">
+                <div className="oxygen-session-top">
+                    <span className="oxygen-session-name" title={name}>
+                        {name}
+                    </span>
+                    <span className="oxygen-session-time">{formatChatDate(lastMsgTime)}</span>
                 </div>
-            )}
+                <div className="oxygen-session-bottom">
+                    <span className="oxygen-session-preview">{previewText}</span>
+                    {unreadMessageCount > 0 && (
+                        <span className="oxygen-session-unread">
+                            {unreadMessageCount > 99 ? '99+' : unreadMessageCount}
+                        </span>
+                    )}
+                </div>
+            </div>
+
+            <Popconfirm
+                title="删除该会话？"
+                okText="删除"
+                cancelText="取消"
+                placement="right"
+                onConfirm={handleDelete}
+                onCancel={(e) => e?.stopPropagation()}
+            >
+                <Tooltip title="删除会话" placement="top">
+                    <button
+                        type="button"
+                        className="oxygen-session-delete-btn"
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label="删除会话"
+                    >
+                        <DeleteOutlined />
+                    </button>
+                </Tooltip>
+            </Popconfirm>
         </div>
+    );
+});
 
-    )
-})
-
-export default UserSessionItem
+export default UserSessionItem;

@@ -1,14 +1,139 @@
-.chat-item-label-name {
-    color: Grey;
+.oxygen-message-block {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.oxygen-time-divider {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0 14px;
+    user-select: none;
+}
+
+.oxygen-time-pill {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ox-text-muted);
+    background-color: var(--ox-time-pill-bg);
+    padding: 3px 10px;
+    border-radius: 999px;
+}
+
+.oxygen-message-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+
+    &.is-self {
+        flex-direction: row-reverse;
+    }
+
+    &:hover .oxygen-msg-quick-actions {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
+.oxygen-msg-avatar {
+    flex-shrink: 0;
+    border-radius: 11px !important;
+    background: var(--ox-accent-soft);
+    color: var(--ox-accent-text);
+    font-weight: 600;
+    margin-top: 2px;
+}
+
+.oxygen-msg-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    align-items: flex-start;
+
+    &.is-self {
+        align-items: flex-end;
+    }
+}
+
+.oxygen-msg-sender {
     font-size: 12px;
+    font-weight: 500;
+    color: var(--ox-text-muted);
+    padding-left: 2px;
+}
+
+.oxygen-msg-bubble-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+
+    &.is-self {
+        flex-direction: row-reverse;
+    }
+}
+
+.oxygen-msg-content-wrap {
+    max-width: min(560px, 68vw);
+    min-width: 0;
+}
+
+.oxygen-msg-status {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
 }
 
 .message-status-pending {
-    font-size: 15px;
-    display: none;
+    font-size: 14px;
+    color: var(--ox-text-muted);
 }
 
-.message-status-failed {
-    width: 20px;
-    height: 20px;
+.message-status-failed-icon {
+    font-size: 16px;
+    color: var(--ox-danger);
+    cursor: pointer;
+}
+
+.oxygen-msg-quick-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 4px;
+    border-radius: 9px;
+    background-color: var(--ox-bg-surface);
+    border: 1px solid var(--ox-border);
+    box-shadow: var(--ox-shadow-sm);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+    flex-shrink: 0;
+}
+
+.oxygen-quick-action-btn {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ox-text-secondary);
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+        background-color: var(--ox-bg-surface-hover);
+        color: var(--ox-text-primary);
+    }
+
+    &--danger:hover {
+        background-color: var(--ox-danger-soft);
+        color: var(--ox-danger);
+    }
 }

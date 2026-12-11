@@ -1,17 +1,31 @@
-import { Flex, Tabs } from "antd";
-import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Input } from 'antd';
+import { SearchOutlined, MessageOutlined } from '@ant-design/icons';
 import { HomeContext, useWebSocket } from '../../context';
 import { getBit } from '../../utils';
 import ChatItem from './chat-item';
 import './index.less';
-import IdGen from "../../utils/IdGen";
+import IdGen from '../../utils/IdGen';
 import { normalize, schema } from 'normalizr';
-import { createUserSession, fetchUserSessions, syncMessages } from "../../api/ApiService";
-import { loadSession, addMessage, mergeSyncedMessages, addSession, selectSession, updateMessageStatus } from '../../redux/slices/chatSlice';
+import { createUserSession, fetchUserSessions, syncMessages } from '../../api/ApiService';
+import {
+    loadSession,
+    addMessage,
+    mergeSyncedMessages,
+    addSession,
+    selectSession,
+    updateMessageStatus
+} from '../../redux/slices/chatSlice';
 import { useDispatch, useSelector } from 'react-redux';
-import UserSessionItem from "../../components/user-session-item";
-import { DeliveryMethod, SignalingType } from "../../enum";
-import CallWrapper from "../call/CallWrapper";
+import UserSessionItem from '../../components/user-session-item';
+import { DeliveryMethod, SignalingType } from '../../enum';
+import CallWrapper from '../call/CallWrapper';
+
+const FILTER_TABS = [
+    { key: 'ALL', label: '全部' },
+    { key: 'UNREAD', label: '未读' },
+    { key: 'GROUP', label: '群聊' }
+];
 
 const buildConversationId = (isGroup, sender, receiver) => {
     if (isGroup) {
@@ -22,28 +36,29 @@ const buildConversationId = (isGroup, sender, receiver) => {
         : `S:${receiver}_${sender}`;
 };
 
-const Chat = (props) => {
+const Chat = () => {
     const { imClient } = useWebSocket();
-    const { style } = props;
     const voiceCallRef = useRef();
     const { findUserInfoByGroup, findGroupByGroupId, findUserInfoByFriendId } = useContext(HomeContext);
-    const userInfo = useSelector((state) => state.chat.userInfo) || {};
+
+    const rawUserInfo = useSelector((state) => state.chat.userInfo);
+    const userInfo = useMemo(() => rawUserInfo || {}, [rawUserInfo]);
     const userInfoRef = useRef(userInfo);
     useEffect(() => {
         userInfoRef.current = userInfo;
     }, [userInfo]);
 
-    // 会话映射：receiverUserId -> session
     const sessionMapRef = useRef(new Map());
-    // 会话映射：sessionId -> session
     const sessionByIdRef = useRef(new Map());
-    // 同步记录每个会话最新 localSeq，避免高频消息在 React 重渲染前读到旧值误触发空洞补拉
     const localSeqMapRef = useRef(new Map());
 
     const dispatch = useDispatch();
     const result = useSelector((state) => state.chat.result);
     const sessions = useSelector((state) => state.chat.entities.sessions);
     const selectedSessionId = useSelector((state) => state.chat.selectedSessionId);
+
+    const [searchText, setSearchText] = useState('');
+    const [activeFilter, setActiveFilter] = useState('ALL');
 
     useEffect(() => {
         const fetchData = async () => {
@@ -140,7 +155,6 @@ const Chat = (props) => {
         [dispatch, findGroupByGroupId, findUserInfoByFriendId]
     );
 
-    // 统一订阅 imClient 协议事件（ACK / 聊天消息 / 信令 / 断线重连补偿）
     useEffect(() => {
         const unsubAck = imClient.on('ack', (msg) => {
             const { header, ackId, state, msgId, seq } = msg;
@@ -210,7 +224,6 @@ const Chat = (props) => {
             const localSeq = Math.max(Number(session.localSeq || 0), localSeqMapRef.current.get(sidKey) || 0);
             const incomingSeq = Number(msg.seq || 0);
 
-            // 重复序号直接丢弃（幂等）
             if (incomingSeq > 0 && localSeq > 0 && incomingSeq <= localSeq) {
                 return;
             }
@@ -227,7 +240,6 @@ const Chat = (props) => {
                 incomingSeq
             );
 
-            // 检测到 seq 空洞，触发按 afterSeq 增量补拉
             if (incomingSeq > 0 && localSeq > 0 && incomingSeq > localSeq + 1) {
                 try {
                     const missedList = (await syncMessages(conversationId, localSeq, 100)) || [];
@@ -269,7 +281,6 @@ const Chat = (props) => {
             }
         });
 
-        // 断线重连后：比对各会话服务端 maxSeq 与本地 localSeq，自动增量补齐断网期间漏掉的消息
         const unsubReconnected = imClient.on('reconnected', async () => {
             try {
                 const serverSessions = (await fetchUserSessions()) || [];
@@ -335,48 +346,100 @@ const Chat = (props) => {
         [imClient]
     );
 
-    // 会话选中
-    const pointerState = useRef({ x: 0 });
-    const handleMouseDown = (e) => {
-        pointerState.current.x = e.screenX;
-    };
-    const handleTabClick = (activeKey, e) => {
-        const delta = Math.abs(e.screenX - pointerState.current.x);
-        if (delta > 10) {
-            e.preventDefault();
-        } else {
-            dispatch(selectSession({ sessionId: activeKey }));
-        }
-    };
+    const handleSelectSession = useCallback(
+        (sessionId) => {
+            dispatch(selectSession({ sessionId }));
+        },
+        [dispatch]
+    );
 
-    const items = useMemo(() => {
-        return result.map((id) => ({
-            key: id,
-            label: <UserSessionItem sessionId={id} />,
-            children: <ChatItem sessionId={id} />
-        }));
-    }, [result]);
+    const filteredSessionIds = useMemo(() => {
+        const keyword = searchText.trim().toLowerCase();
+        return result.filter((id) => {
+            const s = sessions[id];
+            if (!s) {
+                return false;
+            }
+            if (activeFilter === 'UNREAD' && !(s.unreadMessageCount > 0)) {
+                return false;
+            }
+            if (activeFilter === 'GROUP' && s.deliveryMethod !== DeliveryMethod.GROUP) {
+                return false;
+            }
+            if (keyword) {
+                const nameMatch = (s.name || '').toLowerCase().includes(keyword);
+                const msgMatch = (s.lastMsgContent || '').toLowerCase().includes(keyword);
+                return nameMatch || msgMatch;
+            }
+            return true;
+        });
+    }, [result, sessions, activeFilter, searchText]);
 
     return (
         <>
-            <Flex className='chat-root-flex' justify='center' align='center'>
-                <Flex gap='middle' justify='center' align='center' vertical>
-                    <div className='chat-panel-tabs' style={style}>
-                        <Tabs
-                            activeKey={selectedSessionId}
-                            destroyInactiveTabPane={true}
-                            onMouseDown={handleMouseDown}
-                            onTabClick={handleTabClick}
-                            key="chat-tabs"
-                            tabPosition='left'
-                            indicator={{ size: 0 }}
-                            centered
-                            tabBarGutter={0}
-                            items={items}
+            <div className="oxygen-chat-layout">
+                {/* 左侧会话列表栏 */}
+                <section className="oxygen-chat-sidebar">
+                    <div className="oxygen-sidebar-header">
+                        <div className="oxygen-sidebar-title-row">
+                            <h2 className="oxygen-sidebar-title">消息</h2>
+                            <span className="oxygen-sidebar-count">{result.length}</span>
+                        </div>
+                        <Input
+                            className="oxygen-search-input"
+                            allowClear
+                            value={searchText}
+                            onChange={(e) => setSearchText(e.target.value)}
+                            placeholder="搜索会话或消息..."
+                            prefix={<SearchOutlined className="oxygen-search-icon" />}
                         />
+                        <div className="oxygen-filter-bar">
+                            {FILTER_TABS.map((tab) => (
+                                <button
+                                    key={tab.key}
+                                    type="button"
+                                    className={`oxygen-filter-pill ${activeFilter === tab.key ? 'is-active' : ''}`}
+                                    onClick={() => setActiveFilter(tab.key)}
+                                >
+                                    {tab.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                </Flex>
-            </Flex>
+
+                    <div className="oxygen-session-list">
+                        {filteredSessionIds.length > 0 ? (
+                            filteredSessionIds.map((id) => (
+                                <UserSessionItem
+                                    key={id}
+                                    sessionId={id}
+                                    selected={String(selectedSessionId) === String(id)}
+                                    onSelect={handleSelectSession}
+                                />
+                            ))
+                        ) : (
+                            <div className="oxygen-session-empty">
+                                <span>{searchText || activeFilter !== 'ALL' ? '没有匹配的会话' : '暂无会话记录'}</span>
+                            </div>
+                        )}
+                    </div>
+                </section>
+
+                {/* 右侧聊天主区 */}
+                <section className="oxygen-chat-stage">
+                    {selectedSessionId && sessions[selectedSessionId] ? (
+                        <ChatItem key={selectedSessionId} sessionId={selectedSessionId} />
+                    ) : (
+                        <div className="oxygen-chat-empty-stage">
+                            <div className="oxygen-empty-badge">
+                                <MessageOutlined />
+                            </div>
+                            <h3 className="oxygen-empty-title">Oxygen</h3>
+                            <p className="oxygen-empty-desc">从左侧选择一个会话，或前往联系人发起新对话</p>
+                        </div>
+                    )}
+                </section>
+            </div>
             <CallWrapper ref={voiceCallRef} sendMessage={sendMessage} />
         </>
     );

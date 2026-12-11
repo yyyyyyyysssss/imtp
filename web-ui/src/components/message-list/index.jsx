@@ -36,13 +36,15 @@ const VIRTUOSO_COMPONENTS = {
 
 const MessageList = React.memo(
     ({
+        sessionId,
         messages = [],
         firstItemIndex = DEFAULT_FIRST_ITEM_INDEX,
         hasMore = true,
         loadingMore = false,
         ready = false,
         onLoadMore,
-        onMessageContextMenu
+        onMessageContextMenu,
+        onQuoteMessage
     }) => {
         const virtuosoRef = useRef(null);
         const scrollerElRef = useRef(null);
@@ -267,18 +269,23 @@ const MessageList = React.memo(
                 if (!messageId) {
                     return null;
                 }
+                const localIndex = index - firstItemIndex;
+                const prevMessageId = localIndex > 0 ? messages[localIndex - 1] : null;
                 return (
                     <div className="chat-item">
                         <Message
+                            sessionId={sessionId}
                             messageId={messageId}
+                            prevMessageId={prevMessageId}
+                            onQuote={onQuoteMessage}
                             onContextMenu={(event) =>
-                                onMessageContextMenu?.(event, messageId, index - firstItemIndex)
+                                onMessageContextMenu?.(event, messageId, localIndex)
                             }
                         />
                     </div>
                 );
             },
-            [onMessageContextMenu, firstItemIndex]
+            [sessionId, messages, onMessageContextMenu, onQuoteMessage, firstItemIndex]
         );
 
         const virtuosoContext = useMemo(

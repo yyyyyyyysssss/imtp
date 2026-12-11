@@ -1,45 +1,116 @@
-/* 滚动条整体 */
-::-webkit-scrollbar {
-    width: 5px;
+.oxygen-chat-room {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--ox-bg-chat);
 }
 
-/* 滚动条轨道 */
-::-webkit-scrollbar-track {
-    background: #f1f1f1;
+.oxygen-room-header {
+    height: 62px;
+    flex-shrink: 0;
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background-color: var(--ox-bg-header);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--ox-border);
+    -webkit-app-region: drag;
+    z-index: 10;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.oxygen-room-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    -webkit-app-region: no-drag;
+}
+
+.oxygen-room-avatar {
+    border-radius: 11px !important;
+    flex-shrink: 0;
+    background: var(--ox-accent-soft);
+    color: var(--ox-accent-text);
+    font-weight: 600;
+}
+
+.oxygen-room-title-group {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.oxygen-room-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.oxygen-room-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--ox-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.oxygen-room-tag {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: var(--ox-bg-pill);
+    color: var(--ox-text-secondary);
+    flex-shrink: 0;
+}
+
+.oxygen-room-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    -webkit-app-region: no-drag;
+}
+
+.oxygen-header-icon-btn {
+    width: 36px;
+    height: 36px;
+    border: 1px solid transparent;
     border-radius: 10px;
+    background: transparent;
+    color: var(--ox-text-secondary);
+    font-size: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+    &:hover {
+        background-color: var(--ox-bg-surface-hover);
+        color: var(--ox-accent-text);
+        border-color: var(--ox-border);
+    }
 }
 
-/* 滚动条滑块 */
-::-webkit-scrollbar-thumb {
-    background: #D2D2D2;
-    border-radius: 10px;
-}
-
-/* 滚动条滑块悬停 */
-::-webkit-scrollbar-thumb:hover {
-    background: #BABABA;
-}
-
-// 聊天内容样式
-.content-chat {
-    border-top: 1px solid lightgray;
+.oxygen-room-messages {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
 }
 
+.oxygen-room-composer {
+    flex-shrink: 0;
+    padding: 8px 20px 16px;
+}
+
 .chat-item {
-    padding: 8px 20px;
-}
-
-.chat-item-label-name {
-    color: Grey;
-    font-size: 12px;
-}
-
-@keyframes slideUp {
-    0% {
-        transform: translateY(100%);
-    }
-    100% {
-        transform: translateY(0);
-    }
+    padding: 6px 24px;
 }

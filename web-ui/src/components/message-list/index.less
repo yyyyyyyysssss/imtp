@@ -30,40 +30,42 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    padding: 10px 0 6px;
+    padding: 14px 0 8px;
 }
 
 .message-list-header-text {
-    color: #999999;
+    color: var(--ox-text-muted);
     font-size: 12px;
     user-select: none;
 }
 
 .message-list-spacer {
-    height: 8px;
+    height: 12px;
 }
 
 .message-list-scroll-bottom-btn {
     position: absolute;
-    right: 18px;
-    bottom: 14px;
+    right: 22px;
+    bottom: 16px;
     z-index: 20;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 12px;
-    border: 1px solid rgba(0, 0, 0, 0.08);
-    border-radius: 16px;
-    background-color: #ffffff;
-    color: #1677ff;
+    padding: 7px 14px;
+    border: 1px solid var(--ox-border);
+    border-radius: 999px;
+    background-color: var(--ox-bg-surface);
+    color: var(--ox-accent-text);
     font-size: 12px;
+    font-weight: 600;
     line-height: 1;
     cursor: pointer;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-    transition: background-color 0.15s ease, transform 0.15s ease;
+    box-shadow: var(--ox-shadow-md);
+    transition: background-color 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
 
     &:hover {
-        background-color: #f5f9ff;
+        background-color: var(--ox-bg-surface-active);
+        border-color: var(--ox-accent-border);
         transform: translateY(-1px);
     }
 

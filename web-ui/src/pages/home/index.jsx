@@ -1,183 +1,281 @@
-import { Flex, Tabs } from "antd";
-import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import homeChatIcon from '../../assets/img/home_chat_icon.png';
-import homeChatIconSelected from '../../assets/img/home_chat_icon_selected.png';
-import homeFriendIcon from '../../assets/img/home_friend_icon.png';
-import homeFriendIconSelected from '../../assets/img/home_friend_icon_selected.png';
-import homeGroupIcon from '../../assets/img/home_group_icon.png';
-import homeGroupIconSelected from '../../assets/img/home_group_icon_selected.png';
-import { HomeContext } from '../../context';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Avatar, Badge, Modal, Tooltip } from 'antd';
+import {
+    MessageOutlined,
+    UserOutlined,
+    TeamOutlined,
+    SunOutlined,
+    MoonOutlined,
+    LogoutOutlined,
+    MinusOutlined,
+    BorderOutlined,
+    SwitcherOutlined,
+    CloseOutlined
+} from '@ant-design/icons';
+import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
+import Cookies from 'js-cookie';
+import { HomeContext, useWebSocket } from '../../context';
+import { useTheme } from '../../context/ThemeContext';
+import { IMConnectionStatus } from '../../services/imClient';
+import { setUserInfo, switchPanel } from '../../redux/slices/chatSlice';
+import { fetchUserInfo, logout } from '../../api/ApiService';
 import Chat from '../chat';
 import Friend from '../friend';
 import Group from '../group';
 import './index.less';
-import { useDispatch, useSelector } from 'react-redux';
-import { setUserInfo, switchPanel } from '../../redux/slices/chatSlice';
-import { fetchUserInfo } from '../../api/ApiService';
-import Header from '../../components/header';
-import { useState } from "react";
 
-const CHAT_PANEL = "CHAT_PANEL";
-const FRIEND_PANEL = "FRIEND_PANEL";
-const GROUP_PANEL = "GROUP_PANEL";
+const CHAT_PANEL = 'CHAT_PANEL';
+const FRIEND_PANEL = 'FRIEND_PANEL';
+const GROUP_PANEL = 'GROUP_PANEL';
 
-const defaultWidth = 1000
-const defaultHeight = 750
+const CONNECTION_META = {
+    [IMConnectionStatus.AUTHENTICATED]: {
+        cls: 'online',
+        label: '实时连接在线'
+    },
+    [IMConnectionStatus.OPEN]: {
+        cls: 'connecting',
+        label: '正在鉴权...'
+    },
+    [IMConnectionStatus.CONNECTING]: {
+        cls: 'connecting',
+        label: '正在连接服务器...'
+    },
+    [IMConnectionStatus.CLOSED]: {
+        cls: 'offline',
+        label: '连接断开，自动重连中...'
+    }
+};
 
 const Home = () => {
-    const dispatch = useDispatch()
+    const dispatch = useDispatch();
+    const navigate = useNavigate();
+    const { status: wsStatus } = useWebSocket();
+    const { isDark, toggleTheme } = useTheme();
 
-    const userInfo = useSelector(state => state.chat.userInfo) || {}
+    const userInfo = useSelector((state) => state.chat.userInfo) || {};
+    const panel = useSelector((state) => state.chat.panel);
+    const unreadCount = useSelector((state) => state.chat.unreadCount) || 0;
 
-    const panel = useSelector(state => state.chat.panel)
+    const [isMaximized, setIsMaximized] = useState(false);
 
-    const [dimensions, setDimensions] = useState({
-        width: defaultWidth,
-        height: defaultHeight,
-        isMaximized: false
-    })
-
-    const windowMaximize = () => {
-        if (window.electronAPI) {
-            window.electronAPI.maximizeWindow()
-        } else {
-            setDimensions({
-                width: window.innerWidth,
-                height: window.innerHeight,
-                isMaximized: true
-            })
-        }
-
-    }
-
-    const windowRecovery = () => {
-        if (window.electronAPI) {
-            window.electronAPI.maximizeWindow()
-        } else {
-            setDimensions({
-                width: defaultWidth,
-                height: defaultHeight,
-                isMaximized: false
-            })
-        }
-
-    }
+    const friendRef = useRef();
+    const groupRef = useRef();
 
     useLayoutEffect(() => {
         const fetchData = async () => {
-            const userInfo = await fetchUserInfo()
-            dispatch(setUserInfo({ userInfo: userInfo }))
-        }
-        fetchData()
+            const info = await fetchUserInfo();
+            dispatch(setUserInfo({ userInfo: info }));
+        };
+        fetchData();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [])
-
+    }, []);
 
     useEffect(() => {
         if (window.electronAPI) {
             window.electronAPI.onResize((value) => {
-                const { width, height, isMaximized } = value
-                setDimensions({
-                    width: width,
-                    height: height,
-                    isMaximized: isMaximized
-                })
-            })
+                setIsMaximized(Boolean(value?.isMaximized));
+            });
         }
-    }, [])
+    }, []);
 
-    //好友组件引用
-    const friendRef = useRef();
-    //群组组件引用
-    const groupRef = useRef();
+    const handleSwitchPanel = useCallback(
+        (panelKey) => {
+            dispatch(switchPanel({ panel: panelKey }));
+        },
+        [dispatch]
+    );
 
-    //切换面板
-    const handleSwitchPanel = (panelKey) => {
-        dispatch(switchPanel({ panel: panelKey }))
-    }
+    const findUserInfoByGroup = useCallback((groupId, id) => {
+        return groupRef.current?.findUserInfoByGroup(groupId, id);
+    }, []);
 
-    const findUserInfoByGroup = (groupId, id) => {
-        return groupRef.current.findUserInfoByGroup(groupId, id);
-    }
+    const findGroupByGroupId = useCallback((groupId) => {
+        return groupRef.current?.findGroupByGroupId(groupId);
+    }, []);
 
-    const findGroupByGroupId = (groupId) => {
-        return groupRef.current.findGroupByGroupId(groupId);
-    }
+    const findUserInfoByFriendId = useCallback((id) => {
+        return friendRef.current?.findUserInfoByFriendId(id);
+    }, []);
 
-    const findUserInfoByFriendId = (id) => {
-        return friendRef.current.findUserInfoByFriendId(id);
-    }
-
-
-    const items = useMemo(() => {
-        return [
-            {
-                key: CHAT_PANEL,
-                forceRender: true,
-                label: <img className='frist-panel-img-icon' src={panel === CHAT_PANEL ? homeChatIconSelected : homeChatIcon} alt='' />,
-                children: <Chat style={{ height: `calc(${dimensions.height}px - 65px)`, width: `calc(${dimensions.width}px - 50px)` }} />
-            },
-            {
-                key: FRIEND_PANEL,
-                forceRender: true,
-                label: <img className='panel-img-icon' src={panel === FRIEND_PANEL ? homeFriendIconSelected : homeFriendIcon} alt='' />,
-                children: <Friend ref={friendRef} style={{ height: `calc(${dimensions.height}px - 65px)`, width: `calc(${dimensions.width}px - 50px)` }} />
-            },
-            {
-                key: GROUP_PANEL,
-                forceRender: true,
-                label: <img className='panel-img-icon' src={panel === GROUP_PANEL ? homeGroupIconSelected : homeGroupIcon} alt='' />,
-                children: <Group ref={groupRef} style={{ height: `calc(${dimensions.height}px - 65px)`, width: `calc(${dimensions.width}px - 50px)` }} />
+    const handleLogout = useCallback(() => {
+        if (window.electronAPI) {
+            window.electronAPI.hideWindow();
+            return;
+        }
+        Modal.confirm({
+            title: '退出登录',
+            content: '确定要退出当前账号吗？',
+            centered: true,
+            okText: '退出',
+            cancelText: '取消',
+            onOk: async () => {
+                try {
+                    await logout();
+                } catch (err) {
+                    // ignore logout API failure and still clear local session
+                } finally {
+                    Cookies.remove('accessToken');
+                    Cookies.remove('refreshToken');
+                    navigate('/login');
+                }
             }
-        ]
-    }, [panel, dimensions])
+        });
+    }, [navigate]);
+
+    const handleMinimize = useCallback(() => {
+        window.electronAPI?.minimizedWindow();
+    }, []);
+
+    const handleMaximizeToggle = useCallback(() => {
+        window.electronAPI?.maximizeWindow();
+    }, []);
+
+    const homeContextValue = useMemo(
+        () => ({
+            findUserInfoByGroup,
+            findGroupByGroupId,
+            findUserInfoByFriendId
+        }),
+        [findUserInfoByGroup, findGroupByGroupId, findUserInfoByFriendId]
+    );
+
+    const connMeta = CONNECTION_META[wsStatus] || CONNECTION_META[IMConnectionStatus.CLOSED];
 
     return (
-        <>
-            <Flex className='chat-root-flex' justify='center' align='center' style={{ height: '100vh', width: '100vw' }}>
-                <Flex gap='middle' justify='center' align='center' vertical>
-                    <Flex
-                        className='root-panel'
-                        style={{
-                            height: `${dimensions.height}px`,
-                            width: `${dimensions.width}px`,
-                            borderRadius: dimensions.isMaximized ? '0px' : '8px',
-                            boxShadow: dimensions.isMaximized ? '' : '0px 0px 2px 1px lightgray',
-                        }}
-                        vertical
+        <div className="oxygen-app-shell">
+            {/* 左一：极窄图标导航栏 */}
+            <aside className="oxygen-nav-rail">
+                <div className="oxygen-nav-top">
+                    <Tooltip
+                        placement="right"
+                        title={
+                            <div>
+                                <div style={{ fontWeight: 600 }}>{userInfo.nickname || 'Oxygen 用户'}</div>
+                                <div style={{ fontSize: 12, opacity: 0.85 }}>{connMeta.label}</div>
+                            </div>
+                        }
                     >
-                        <Flex className='root-header' style={{ height: '65px', width: '100%' }}>
-                            <Flex flex={1}>
-                                <Flex className='header-sider' justify='center' align='end' style={{ width: '50px' }}>
-                                    <img style={{ height: '35px', width: '35px' }} src={userInfo.avatar} alt='' />
-                                </Flex>
-                                <Flex flex={1}>
-                                    <Header panel={panel} windowMaximize={windowMaximize} windowRecovery={windowRecovery} isMaximized={dimensions.isMaximized} />
-                                </Flex>
+                        <div className="oxygen-user-avatar-wrap">
+                            <Avatar
+                                size={40}
+                                src={userInfo.avatar}
+                                className="oxygen-user-avatar"
+                            >
+                                {(userInfo.nickname || 'O').slice(0, 1).toUpperCase()}
+                            </Avatar>
+                            <span className={`oxygen-status-dot oxygen-status-dot--${connMeta.cls}`} />
+                        </div>
+                    </Tooltip>
 
-                            </Flex>
-                        </Flex>
-                        <Flex flex={1}>
-                            <HomeContext.Provider value={{ findUserInfoByGroup, findGroupByGroupId, findUserInfoByFriendId, dimensions }}>
-                                <div className='home-panel-tabs'>
-                                    <Tabs
-                                        key="home-tabs"
-                                        activeKey={panel}
-                                        tabPosition='left'
-                                        indicator={{ size: 0 }}
-                                        centered
-                                        size='large'
-                                        onChange={(key) => handleSwitchPanel(key)}
-                                        items={items}
-                                    />
-                                </div>
-                            </HomeContext.Provider>
-                        </Flex>
-                    </Flex>
-                </Flex>
-            </Flex>
-        </>
+                    <nav className="oxygen-nav-items">
+                        <Tooltip placement="right" title="消息">
+                            <button
+                                type="button"
+                                className={`oxygen-nav-btn ${panel === CHAT_PANEL ? 'is-active' : ''}`}
+                                onClick={() => handleSwitchPanel(CHAT_PANEL)}
+                            >
+                                <Badge count={unreadCount} size="small" overflowCount={99} offset={[4, -2]}>
+                                    <MessageOutlined className="oxygen-nav-icon" />
+                                </Badge>
+                            </button>
+                        </Tooltip>
+
+                        <Tooltip placement="right" title="联系人">
+                            <button
+                                type="button"
+                                className={`oxygen-nav-btn ${panel === FRIEND_PANEL ? 'is-active' : ''}`}
+                                onClick={() => handleSwitchPanel(FRIEND_PANEL)}
+                            >
+                                <UserOutlined className="oxygen-nav-icon" />
+                            </button>
+                        </Tooltip>
+
+                        <Tooltip placement="right" title="群组">
+                            <button
+                                type="button"
+                                className={`oxygen-nav-btn ${panel === GROUP_PANEL ? 'is-active' : ''}`}
+                                onClick={() => handleSwitchPanel(GROUP_PANEL)}
+                            >
+                                <TeamOutlined className="oxygen-nav-icon" />
+                            </button>
+                        </Tooltip>
+                    </nav>
+                </div>
+
+                <div className="oxygen-nav-bottom">
+                    <Tooltip placement="right" title={isDark ? '切换到 Oxygen 浅色' : '切换到深空暗黑'}>
+                        <button
+                            type="button"
+                            className="oxygen-nav-btn"
+                            onClick={toggleTheme}
+                            aria-label="切换主题"
+                        >
+                            {isDark ? (
+                                <SunOutlined className="oxygen-nav-icon" />
+                            ) : (
+                                <MoonOutlined className="oxygen-nav-icon" />
+                            )}
+                        </button>
+                    </Tooltip>
+
+                    <Tooltip placement="right" title="退出登录">
+                        <button
+                            type="button"
+                            className="oxygen-nav-btn oxygen-nav-btn--danger"
+                            onClick={handleLogout}
+                            aria-label="退出登录"
+                        >
+                            <LogoutOutlined className="oxygen-nav-icon" />
+                        </button>
+                    </Tooltip>
+                </div>
+            </aside>
+
+            {/* 右侧：主工作区（消息 / 联系人 / 群组） */}
+            <main className="oxygen-main-workspace">
+                {window.electronAPI && (
+                    <div className="oxygen-electron-controls">
+                        <button type="button" className="oxygen-win-btn" onClick={handleMinimize}>
+                            <MinusOutlined />
+                        </button>
+                        <button type="button" className="oxygen-win-btn" onClick={handleMaximizeToggle}>
+                            {isMaximized ? <SwitcherOutlined /> : <BorderOutlined />}
+                        </button>
+                        <button
+                            type="button"
+                            className="oxygen-win-btn oxygen-win-btn--close"
+                            onClick={handleLogout}
+                        >
+                            <CloseOutlined />
+                        </button>
+                    </div>
+                )}
+
+                <HomeContext.Provider value={homeContextValue}>
+                    <div
+                        className="oxygen-panel-slot"
+                        style={{ display: panel === CHAT_PANEL ? 'flex' : 'none' }}
+                    >
+                        <Chat />
+                    </div>
+                    <div
+                        className="oxygen-panel-slot"
+                        style={{ display: panel === FRIEND_PANEL ? 'flex' : 'none' }}
+                    >
+                        <Friend ref={friendRef} />
+                    </div>
+                    <div
+                        className="oxygen-panel-slot"
+                        style={{ display: panel === GROUP_PANEL ? 'flex' : 'none' }}
+                    >
+                        <Group ref={groupRef} />
+                    </div>
+                </HomeContext.Provider>
+            </main>
+        </div>
     );
-}
+};
 
 export default Home;

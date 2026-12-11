@@ -1,8 +1,8 @@
 import React, { useImperativeHandle, forwardRef } from 'react'
-import { Upload } from "antd"
+import { Upload, Tooltip } from "antd"
+import { PaperClipOutlined } from '@ant-design/icons'
 import httpWrapper from '../api/axiosWrapper'
 import styled from 'styled-components'
-import fileImg from '../assets/img/file_icon.png'
 import { useDispatch } from 'react-redux';
 import { addUploadProgress, updateUploadProgress } from '../redux/slices/chatSlice';
 import { fetchUploadId } from '../api/ApiService'
@@ -119,11 +119,17 @@ const Uploader = forwardRef((props, ref) => {
     }
 
     return (
-        <>
-            <StyledUpload {...props}>
-                <img src={fileImg} title='文件' alt='文件' style={{ width: '20px', height: '20px', display: 'flex',cursor: 'pointer' }} />
-            </StyledUpload>
-        </>
+        <StyledUpload {...props}>
+            <Tooltip title="发送图片 / 视频 / 文件">
+                <button
+                    type="button"
+                    className="oxygen-composer-icon-btn"
+                    aria-label="发送文件"
+                >
+                    <PaperClipOutlined />
+                </button>
+            </Tooltip>
+        </StyledUpload>
     );
 })
 

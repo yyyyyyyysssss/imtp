@@ -1,31 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react';
-import './index.less'
-import { Flex, Button, message as antdMessage } from "antd"
-import { EditorContent, useEditor } from '@tiptap/react'
-import HardBreak from '@tiptap/extension-hard-break'
+import './index.less';
+import { Tooltip, message as antdMessage } from 'antd';
+import { SmileOutlined, SendOutlined } from '@ant-design/icons';
+import { EditorContent, useEditor } from '@tiptap/react';
+import HardBreak from '@tiptap/extension-hard-break';
 import { StarterKit } from '@tiptap/starter-kit';
-import emojiMartData from '@emoji-mart/data'
-import Picker from '@emoji-mart/react'
-import emoteImg from '../../assets/img/emote_icon.png'
-import voiceCallImg from '../../assets/img/voice_call-50.png'
-import videoCallImg from '../../assets/img/video_call-50.png'
-import { FieNode } from '../FileNode'
-import { VideoNode } from '../VideoNode'
+import emojiMartData from '@emoji-mart/data';
+import Picker from '@emoji-mart/react';
+import { FieNode } from '../FileNode';
+import { VideoNode } from '../VideoNode';
 import { ImageNode } from '../ImageNode';
 import Uploader from '../Uploader';
+import ChatItemContentFooter from '../chat-item-content-footer';
 import imClient from '../../services/imClient';
+import { useTheme } from '../../context/ThemeContext';
 import IdGen from '../../utils/IdGen';
 import { useDispatch, useSelector } from 'react-redux';
-import { addMessage, updateMessage, updateMessageStatus, startVoiceCall } from '../../redux/slices/chatSlice';
-import { MessageStatus, MessageType, CallOperation, CallType } from '../../enum';
-import { formatFileSize, getVideoDimensionsOfByFile, dataURLtoFile, createThumbnail } from '../../utils'
+import { addMessage, updateMessage, updateMessageStatus } from '../../redux/slices/chatSlice';
+import { MessageStatus, MessageType } from '../../enum';
+import { formatFileSize, getVideoDimensionsOfByFile, dataURLtoFile, createThumbnail } from '../../utils';
 import { v4 as uuidv4 } from 'uuid';
 import reduxStore from '../../redux/store';
 
 
 const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) => {
 
-    const dispatch = useDispatch()
+    const dispatch = useDispatch();
+    const { isDark } = useTheme();
     //用户信息
     const userInfo = useSelector(state => state.chat.userInfo) || {}
     //表情框显示与隐藏
@@ -49,10 +50,9 @@ const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) =
         editor.chain().focus().insertContent(emoji.native).run();
         setEmojiHide(true);
     }
-    //显示表情框
-    const showEmojiFrame = () => {
-        setEmojiHide(false);
-    }
+    const toggleEmojiFrame = () => {
+        setEmojiHide((prev) => !prev);
+    };
     //文件发送
     const uploaderRef = useRef(null);
     //上传前置处理
@@ -439,23 +439,7 @@ const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) =
         if (!sent) {
             dispatch(updateMessageStatus({ id: msg.id, newStatus: MessageStatus.FAILED }));
         }
-    }
-
-    const voiceCall = () => {
-        dispatch(startVoiceCall({
-            sessionId: session.id,
-            callOperation: CallOperation.INVITE,
-            callType: CallType.VOICE
-        }))
-    }
-
-    const videoCall = () => {
-        dispatch(startVoiceCall({
-            sessionId: session.id,
-            callOperation: CallOperation.INVITE,
-            callType: CallType.VIDEO
-        }))
-    }
+    };
 
     const messageBase = (content, type) => {
         const id = IdGen.nextId()
@@ -493,31 +477,61 @@ const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) =
     }
 
     return (
-        <Flex style={{ height: '100%' }} flex={1} vertical>
-            {/* 聊天工具栏 */}
-            <Flex className='content-toolbar' style={{ width: '100%', height: '40px' }}>
-                <Flex gap='middle' justify='flex-start' align='center' style={{ height: '100%', marginLeft: '15px' }}>
-                    <div ref={emojiRef} className='div-Picker' hidden={emojiHide}>
-                        <Picker set="native" previewPosition="none" searchPosition="none" data={emojiMartData} onEmojiSelect={emojiSelectHandler} />
-                    </div>
-                    <img src={emoteImg} title='表情' alt='表情' style={{ width: '20px', height: '20px', cursor: 'pointer' }} onClick={showEmojiFrame} />
+        <div className="oxygen-composer-card">
+            {messageId && (
+                <div className="oxygen-composer-quote-bar">
+                    <ChatItemContentFooter
+                        messageId={messageId}
+                        closeContentFooter={closeContentFooter}
+                    />
+                </div>
+            )}
+
+            <div className="oxygen-composer-editor-wrap">
+                <EditorContent className="oxygen-composer-editor" editor={editor} />
+            </div>
+
+            <div className="oxygen-composer-toolbar">
+                <div className="oxygen-composer-tools-left" ref={emojiRef}>
+                    {!emojiHide && (
+                        <div className="oxygen-emoji-popover">
+                            <Picker
+                                theme={isDark ? 'dark' : 'light'}
+                                set="native"
+                                previewPosition="none"
+                                searchPosition="none"
+                                data={emojiMartData}
+                                onEmojiSelect={emojiSelectHandler}
+                            />
+                        </div>
+                    )}
+                    <Tooltip title="表情">
+                        <button
+                            type="button"
+                            className={`oxygen-composer-icon-btn ${!emojiHide ? 'is-active' : ''}`}
+                            onClick={toggleEmojiFrame}
+                            aria-label="表情"
+                        >
+                            <SmileOutlined />
+                        </button>
+                    </Tooltip>
                     <Uploader ref={uploaderRef} {...uploadProps} />
-                    <img src={voiceCallImg} onClick={voiceCall} title='语音通话' alt='语音通话' style={{ width: '22px', height: '22px', cursor: 'pointer' }} />
-                    <img src={videoCallImg} onClick={videoCall} title='视频通话' alt='视频通话' style={{ width: '24px', height: '24px', cursor: 'pointer' }} />
-                </Flex>
-            </Flex>
-            {/* 文本编辑 */}
-            <Flex style={{ width: '100%', height: 'calc(100% - 80px)' }}>
-                <EditorContent style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }} editor={editor} />
-            </Flex>
-            {/* 发送按钮 */}
-            <Flex justify='center' align='center' style={{ width: '100%', height: '40px' }}>
-                <Flex flex={1} justify='end' align='center'>
-                    <Button className='content-footer-send-button' onClick={() => sendMessage()}>发送(S)</Button>
-                </Flex>
-            </Flex>
-        </Flex>
-    )
+                </div>
+
+                <div className="oxygen-composer-tools-right">
+                    <span className="oxygen-composer-hint">Enter 发送 · Shift+Enter 换行</span>
+                    <button
+                        type="button"
+                        className="oxygen-send-btn"
+                        onClick={() => sendMessage()}
+                    >
+                        <span>发送</span>
+                        <SendOutlined />
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
 })
 
 export default ChatItemFooter

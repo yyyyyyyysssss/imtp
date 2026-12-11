@@ -1,0 +1,142 @@
+:root,
+[data-theme='light'] {
+    color-scheme: light;
+
+    --ox-bg-rail: #F1F4F9;
+    --ox-bg-sidebar: #FFFFFF;
+    --ox-bg-chat: #F6F8FC;
+    --ox-bg-header: rgba(255, 255, 255, 0.88);
+    --ox-bg-surface: #FFFFFF;
+    --ox-bg-surface-hover: #F2F5FA;
+    --ox-bg-surface-active: #EFF6FF;
+    --ox-bg-input: #F1F4F9;
+    --ox-bg-composer: #FFFFFF;
+    --ox-bg-pill: #E8EEF7;
+
+    --ox-border: rgba(15, 23, 42, 0.08);
+    --ox-border-strong: rgba(15, 23, 42, 0.14);
+
+    --ox-text-primary: #0F172A;
+    --ox-text-secondary: #475569;
+    --ox-text-muted: #94A3B8;
+
+    --ox-accent: #2563EB;
+    --ox-accent-hover: #1D4ED8;
+    --ox-accent-soft: rgba(37, 99, 235, 0.10);
+    --ox-accent-border: rgba(37, 99, 235, 0.22);
+    --ox-accent-text: #2563EB;
+
+    --ox-bubble-self-bg: linear-gradient(135deg, #2563EB 0%, #3B82F6 100%);
+    --ox-bubble-self-solid: #2563EB;
+    --ox-bubble-self-text: #FFFFFF;
+    --ox-bubble-other-bg: #FFFFFF;
+    --ox-bubble-other-hover: #F8FAFC;
+    --ox-bubble-other-text: #0F172A;
+    --ox-bubble-other-border: rgba(15, 23, 42, 0.06);
+
+    --ox-quote-bg: rgba(15, 23, 42, 0.045);
+    --ox-time-pill-bg: rgba(15, 23, 42, 0.06);
+
+    --ox-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+    --ox-shadow-md: 0 4px 16px rgba(15, 23, 42, 0.07);
+    --ox-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.12);
+
+    --ox-scrollbar-thumb: rgba(15, 23, 42, 0.16);
+    --ox-scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
+
+    --ox-danger: #EF4444;
+    --ox-danger-soft: rgba(239, 68, 68, 0.10);
+    --ox-online: #22C55E;
+    --ox-connecting: #F59E0B;
+    --ox-offline: #EF4444;
+}
+
+[data-theme='dark'] {
+    color-scheme: dark;
+
+    --ox-bg-rail: #0B0E14;
+    --ox-bg-sidebar: #11151E;
+    --ox-bg-chat: #0E121A;
+    --ox-bg-header: rgba(17, 21, 30, 0.88);
+    --ox-bg-surface: #151B27;
+    --ox-bg-surface-hover: rgba(255, 255, 255, 0.05);
+    --ox-bg-surface-active: #1B2232;
+    --ox-bg-input: #171C28;
+    --ox-bg-composer: #151A26;
+    --ox-bg-pill: #1C2333;
+
+    --ox-border: rgba(255, 255, 255, 0.08);
+    --ox-border-strong: rgba(255, 255, 255, 0.15);
+
+    --ox-text-primary: #F1F5F9;
+    --ox-text-secondary: #94A3B8;
+    --ox-text-muted: #64748B;
+
+    --ox-accent: #5E6AD2;
+    --ox-accent-hover: #6E7BF2;
+    --ox-accent-soft: rgba(94, 106, 210, 0.20);
+    --ox-accent-border: rgba(110, 123, 242, 0.35);
+    --ox-accent-text: #8F9AF8;
+
+    --ox-bubble-self-bg: linear-gradient(135deg, #5E6AD2 0%, #6D79E8 100%);
+    --ox-bubble-self-solid: #5E6AD2;
+    --ox-bubble-self-text: #FFFFFF;
+    --ox-bubble-other-bg: #1B2232;
+    --ox-bubble-other-hover: #212A3D;
+    --ox-bubble-other-text: #F1F5F9;
+    --ox-bubble-other-border: rgba(255, 255, 255, 0.07);
+
+    --ox-quote-bg: rgba(255, 255, 255, 0.06);
+    --ox-time-pill-bg: rgba(255, 255, 255, 0.07);
+
+    --ox-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.25);
+    --ox-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.38);
+    --ox-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.52);
+
+    --ox-scrollbar-thumb: rgba(255, 255, 255, 0.14);
+    --ox-scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
+
+    --ox-danger: #F87171;
+    --ox-danger-soft: rgba(248, 113, 113, 0.14);
+    --ox-online: #22C55E;
+    --ox-connecting: #F59E0B;
+    --ox-offline: #F87171;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--ox-bg-chat);
+    color: var(--ox-text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Inter", "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* 统一现代细滚动条 */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--ox-scrollbar-thumb);
+    border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--ox-scrollbar-thumb-hover);
+}

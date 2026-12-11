@@ -1,9 +1,47 @@
-
-.menu-btn {
-    cursor: pointer;
-    padding: 5px 25px 5px 25px,
+.oxygen-context-menu {
+    position: fixed;
+    z-index: 1000;
+    min-width: 136px;
+    padding: 5px;
+    border-radius: 11px;
+    background-color: var(--ox-bg-surface);
+    border: 1px solid var(--ox-border);
+    box-shadow: var(--ox-shadow-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
 
-.menu-btn:hover{
-    background-color: #E2E2E2;
+.oxygen-context-item {
+    width: 100%;
+    border: none;
+    border-radius: 7px;
+    padding: 7px 10px;
+    background: transparent;
+    color: var(--ox-text-primary);
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+        background-color: var(--ox-bg-surface-hover);
+    }
+
+    &--danger {
+        color: var(--ox-danger);
+
+        &:hover {
+            background-color: var(--ox-danger-soft);
+        }
+    }
+}
+
+.oxygen-context-divider {
+    height: 1px;
+    margin: 3px 6px;
+    background-color: var(--ox-border);
 }
