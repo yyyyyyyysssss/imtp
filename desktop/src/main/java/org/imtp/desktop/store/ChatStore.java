@@ -28,6 +28,7 @@ import org.imtp.desktop.media.MediaCache;
 import org.imtp.desktop.media.VideoMetadataExtractor;
 import org.imtp.desktop.model.Observer;
 import org.imtp.desktop.service.ApiService;
+import org.imtp.desktop.storage.LocalDatabase;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -80,10 +81,13 @@ public class ChatStore implements Observer {
         t.setDaemon(true);
         return t;
     });
+    private final Semaphore offlineSyncPermits = new Semaphore(3);
+    private volatile long localHighWaterTs = 0L;
 
     private volatile ClientCmdHandlerHandler cmdHandler;
     private volatile BiConsumer<SessionModel, SignalingPacket> signalingHandler;
     private volatile BiConsumer<SessionModel, MessageItemModel> onMessageAppended;
+    private volatile BiConsumer<SessionModel, MessageItemModel> onIncomingMessage;
 
     private ChatStore() {
     }
@@ -94,6 +98,10 @@ public class ChatStore implements Observer {
 
     public void setOnMessageAppended(BiConsumer<SessionModel, MessageItemModel> listener) {
         this.onMessageAppended = listener;
+    }
+
+    public void setOnIncomingMessage(BiConsumer<SessionModel, MessageItemModel> listener) {
+        this.onIncomingMessage = listener;
     }
 
     public void bindToSession(UserInfo user, ClientCmdHandlerHandler handler) {
@@ -111,10 +119,46 @@ public class ChatStore implements Observer {
             currentUser.set(user);
             connectionState.set(Client.ConnectionState.AUTHENTICATED);
         });
-        loadInitialData();
+        if (user != null && user.getId() != null) {
+            LocalDatabase.getInstance().openForUser(user.getId())
+                    .thenRun(this::loadInitialData);
+        } else {
+            loadInitialData();
+        }
     }
 
     public void loadInitialData() {
+        // Step 1: 本地 SQLite 秒开预加载（从本地 messages 表精确校准 localSeq / localLastMsgTime）
+        CompletableFuture<List<SessionModel>> localSessionsFuture = LocalDatabase.getInstance().loadSessions()
+                .exceptionally(e -> Collections.emptyList());
+
+        localSessionsFuture.thenAccept(cachedSessions -> {
+            if (cachedSessions == null || cachedSessions.isEmpty()) {
+                return;
+            }
+            long maxLocalTs = 0L;
+            for (SessionModel model : cachedSessions) {
+                maxLocalTs = Math.max(maxLocalTs, Math.max(model.getLocalLastMsgTime(), model.getLastMsgTime()));
+            }
+            localHighWaterTs = Math.max(localHighWaterTs, maxLocalTs);
+
+            Platform.runLater(() -> {
+                if (!sessions.isEmpty()) {
+                    return;
+                }
+                for (SessionModel model : cachedSessions) {
+                    if (model.getId() != null) {
+                        sessionById.put(model.getId(), model);
+                    }
+                    if (model.getReceiverUserId() != null) {
+                        sessionByReceiver.put(model.getReceiverUserId(), model);
+                    }
+                }
+                sessions.setAll(cachedSessions);
+                recalcTotalUnread();
+            });
+        });
+
         CompletableFuture<List<UserFriendInfo>> friendsFuture = ApiService.fetchUserFriends()
                 .exceptionally(e -> {
                     log.error("Fetch friends failed", e);
@@ -131,7 +175,9 @@ public class ChatStore implements Observer {
                     return Collections.emptyList();
                 });
 
-        CompletableFuture.allOf(friendsFuture, groupsFuture, sessionsFuture).thenRun(() -> {
+        // Step 2: 等待本地库校准与服务端列表同时就绪，彻底杜绝本地/远端竞态
+        CompletableFuture.allOf(localSessionsFuture, friendsFuture, groupsFuture, sessionsFuture).thenRun(() -> {
+            List<SessionModel> localList = localSessionsFuture.join();
             List<UserFriendInfo> friendList = friendsFuture.join();
             List<UserGroupInfo> groupList = groupsFuture.join();
             List<UserSessionInfo> sessionList = sessionsFuture.join();
@@ -153,24 +199,88 @@ public class ChatStore implements Observer {
                     }
                 }
 
-                List<SessionModel> models = new ArrayList<>();
-                sessionById.clear();
-                sessionByReceiver.clear();
-                for (UserSessionInfo info : sessionList) {
-                    SessionModel model = toSessionModel(info);
-                    models.add(model);
-                    if (model.getId() != null) {
-                        sessionById.put(model.getId(), model);
-                    }
-                    if (model.getReceiverUserId() != null) {
-                        sessionByReceiver.put(model.getReceiverUserId(), model);
-                    }
-                }
-                models.sort((a, b) -> Long.compare(b.getLastMsgTime(), a.getLastMsgTime()));
-                sessions.setAll(models);
-                recalcTotalUnread();
+                reconcileServerSessionsAndSync(localList, sessionList);
             });
         });
+    }
+
+    /**
+     * Step 2 & Step 3 统一收敛：合并服务端会话水位并对所有存在离线缺口的会话主动发起后台增量同步
+     */
+    private void reconcileServerSessionsAndSync(List<SessionModel> localFallbackList, List<UserSessionInfo> serverList) {
+        Map<Long, SessionModel> existingById = new HashMap<>(sessionById);
+        if (localFallbackList != null) {
+            for (SessionModel local : localFallbackList) {
+                if (local != null && local.getId() != null) {
+                    existingById.putIfAbsent(local.getId(), local);
+                }
+            }
+        }
+
+        List<SessionModel> models = new ArrayList<>();
+        sessionById.clear();
+        sessionByReceiver.clear();
+        for (UserSessionInfo info : serverList) {
+            SessionModel existing = info.getId() != null ? existingById.get(info.getId()) : null;
+            SessionModel model = existing != null ? mergeServerSessionInto(existing, info) : toSessionModel(info);
+            ensureConversationId(model);
+            models.add(model);
+            if (model.getId() != null) {
+                sessionById.put(model.getId(), model);
+            }
+            if (model.getReceiverUserId() != null) {
+                sessionByReceiver.put(model.getReceiverUserId(), model);
+            }
+        }
+        models.sort((a, b) -> Long.compare(b.getLastMsgTime(), a.getLastMsgTime()));
+        sessions.setAll(models);
+        recalcTotalUnread();
+        LocalDatabase.getInstance().upsertSessionsAsync(models);
+
+        // Step 3: 后台主动增量拉齐所有有离线缺口的会话（不依赖用户先点开会话）
+        runActiveOfflineSync(models);
+    }
+
+    private void runActiveOfflineSync(List<SessionModel> models) {
+        if (models == null || models.isEmpty()) {
+            return;
+        }
+        List<SessionModel> pending = new ArrayList<>();
+        SessionModel current = selectedSession.get();
+        if (current != null && current.needsOfflineSync()) {
+            pending.add(current);
+        }
+        for (SessionModel m : models) {
+            if (m != null && m != current && m.needsOfflineSync()) {
+                pending.add(m);
+            }
+        }
+        if (pending.isEmpty()) {
+            return;
+        }
+        log.info("Starting active offline sync for {} session(s)", pending.size());
+        for (SessionModel target : pending) {
+            Thread.ofVirtual().name("oxygen-offline-sync-" + target.getId()).start(() -> {
+                try {
+                    offlineSyncPermits.acquire();
+                    syncSessionOfflineBlocking(target);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    offlineSyncPermits.release();
+                }
+            });
+        }
+    }
+
+    private void ensureConversationId(SessionModel model) {
+        if (model == null || (model.getConversationId() != null && !model.getConversationId().isBlank())) {
+            return;
+        }
+        Long uid = model.getUserId() != null ? model.getUserId() : currentUserId();
+        if (uid != null && uid > 0 && model.getReceiverUserId() != null && model.getDeliveryMethod() != null) {
+            model.setConversationId(ConversationIdUtil.of(uid, model.getReceiverUserId(), model.getDeliveryMethod()));
+        }
     }
 
     public void selectSession(SessionModel session) {
@@ -179,98 +289,337 @@ public class ChatStore implements Observer {
             if (session != null) {
                 session.setUnreadCount(0);
                 recalcTotalUnread();
+                LocalDatabase.getInstance().upsertSessionAsync(session);
                 if (!session.isMessageInit()) {
                     loadInitialMessages(session);
+                } else if (session.needsOfflineSync() && !session.isSyncingDelta()) {
+                    Thread.ofVirtual().name("oxygen-session-sync-" + session.getId())
+                            .start(() -> syncSessionOfflineBlocking(session));
                 }
             }
         });
     }
 
+    /**
+     * Local-First 会话初始化：
+     * 1. 先从本地 SQLite 读取最近一页消息立即渲染；
+     * 2. 若仍存在离线水位差（needsOfflineSync），立刻触发增量/首屏补齐；
+     * 3. 若本地已有数据且已追平服务端，则零 API 请求直接完成。
+     */
     public void loadInitialMessages(SessionModel session) {
         if (session == null || session.getId() == null || session.isLoadingMore()) {
             return;
         }
         session.setLoadingMore(true);
-        ApiService.fetchMessages(session.getId(), null, PAGE_SIZE).whenComplete((page, err) -> {
+
+        LocalDatabase.getInstance().loadRecentMessages(session.getId(), PAGE_SIZE).whenComplete((cached, dbErr) -> {
             Platform.runLater(() -> {
-                session.setLoadingMore(false);
-                if (err != null || page == null) {
-                    log.error("Failed to load initial messages for session {}", session.getId(), err);
+                if (cached != null && !cached.isEmpty()) {
+                    List<MessageItemModel> toAdd = deduplicateAgainstSession(session, cached);
+                    if (!toAdd.isEmpty()) {
+                        session.getMessages().addAll(toAdd);
+                        session.getMessages().sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
+                    }
+                    session.setPrevMsgId(session.getMessages().get(0).getId());
+                    for (MessageItemModel m : session.getMessages()) {
+                        session.advanceLocalSeq(m.getSeq());
+                        session.advanceLocalLastMsgTime(m.getTimestamp());
+                    }
+                    session.setLocalMsgCount(Math.max(session.getLocalMsgCount(), session.getMessages().size()));
+                    session.setHasMore(!session.isHistoryExhausted() || cached.size() >= PAGE_SIZE);
                     session.setMessageInit(true);
+                    session.setLoadingMore(false);
+
+                    if (session.needsOfflineSync() && !session.isSyncingDelta()) {
+                        Thread.ofVirtual().name("oxygen-session-sync-" + session.getId())
+                                .start(() -> syncSessionOfflineBlocking(session));
+                    }
                     return;
                 }
-                List<MessageInfo> rawList = page.getList() != null ? page.getList() : Collections.emptyList();
-                List<MessageItemModel> items = convertMessageInfos(session, rawList);
-                items.sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
-                session.getMessages().setAll(items);
-                if (!items.isEmpty()) {
-                    session.setPrevMsgId(items.get(0).getId());
-                    for (MessageItemModel m : items) {
-                        session.advanceLocalSeq(m.getSeq());
-                    }
-                }
-                boolean more = page.getTotal() > 0
-                        ? page.getTotal() > rawList.size()
-                        : rawList.size() >= PAGE_SIZE;
-                session.setHasMore(more);
-                session.setMessageInit(true);
+
+                // 本地库尚无该会话记录：拉取服务端首屏并落盘
+                ApiService.fetchMessages(session.getId(), null, PAGE_SIZE).whenComplete((page, err) -> {
+                    Platform.runLater(() -> {
+                        session.setLoadingMore(false);
+                        if (err != null || page == null) {
+                            log.error("Failed to load initial messages for session {}", session.getId(), err);
+                            session.setMessageInit(true);
+                            return;
+                        }
+                        List<MessageInfo> rawList = page.getList() != null ? page.getList() : Collections.emptyList();
+                        List<MessageItemModel> items = convertMessageInfos(session, rawList);
+                        items.sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
+                        session.getMessages().setAll(items);
+                        if (!items.isEmpty()) {
+                            session.setPrevMsgId(items.get(0).getId());
+                            for (MessageItemModel m : items) {
+                                session.advanceLocalSeq(m.getSeq());
+                                session.advanceLocalLastMsgTime(m.getTimestamp());
+                            }
+                            session.setLocalMsgCount(Math.max(session.getLocalMsgCount(), items.size()));
+                            LocalDatabase.getInstance().upsertMessagesAsync(items, session.getConversationId());
+                        }
+                        boolean more = page.getTotal() > 0
+                                ? page.getTotal() > rawList.size()
+                                : rawList.size() >= PAGE_SIZE;
+                        session.setHasMore(more);
+                        session.setHistoryExhausted(!more);
+                        session.setMessageInit(true);
+                        LocalDatabase.getInstance().upsertSessionAsync(session);
+                    });
+                });
             });
         });
     }
 
     /**
-     * 上滑触顶加载更早历史消息，通过 onDone 回调告知新插入条数以便精确恢复滚动锚点
+     * 在后台虚拟线程对单个会话执行离线增量拉齐（支持循环翻页追平 + seq=0 兜底 + 自动计算离线未读数）
+     */
+    private void syncSessionOfflineBlocking(SessionModel session) {
+        if (session == null || session.getId() == null) {
+            return;
+        }
+        synchronized (session) {
+            if (session.isSyncingDelta()) {
+                return;
+            }
+            session.setSyncingDelta(true);
+        }
+        try {
+            ensureConversationId(session);
+            long beforeLocalSeq = session.getLocalSeq();
+            long beforeLocalTs = session.getLocalLastMsgTime();
+            int beforeLocalCount = session.getLocalMsgCount();
+            long targetMaxSeq = session.getServerMaxSeq();
+            String convId = session.getConversationId();
+
+            List<MessageItemModel> fetched = new ArrayList<>();
+            boolean usedFetchFallback = false;
+
+            // 路径 A：本地已有 seq 水位且服务端有更大 seq -> 循环增量拉取 syncMessages 追平
+            if (beforeLocalCount > 0 && beforeLocalSeq > 0 && targetMaxSeq > beforeLocalSeq && convId != null) {
+                try {
+                    long cursor = beforeLocalSeq;
+                    for (int round = 0; round < 5; round++) {
+                        List<MessageInfo> batch = ApiService.syncMessages(convId, cursor, 100).join();
+                        if (batch == null || batch.isEmpty()) {
+                            break;
+                        }
+                        List<MessageItemModel> converted = convertMessageInfos(session, batch);
+                        fetched.addAll(converted);
+                        long batchMaxSeq = cursor;
+                        for (MessageItemModel m : converted) {
+                            if (m.getSeq() > batchMaxSeq) {
+                                batchMaxSeq = m.getSeq();
+                            }
+                        }
+                        if (batchMaxSeq <= cursor || batch.size() < 100 || batchMaxSeq >= targetMaxSeq) {
+                            break;
+                        }
+                        cursor = batchMaxSeq;
+                    }
+                } catch (Exception syncErr) {
+                    log.warn("syncMessages failed for session {} (conv={}), falling back to fetchMessages: {}",
+                            session.getId(), convId, syncErr.getMessage());
+                }
+            }
+
+            // 路径 B：本地为空、seq=0 历史数据，或 syncMessages 异常/未返回但服务端水位更高 -> 兜底拉取最新一页
+            if (fetched.isEmpty() && (beforeLocalCount == 0
+                    || session.getServerLastMsgTime() > beforeLocalTs
+                    || targetMaxSeq > beforeLocalSeq)) {
+                ApiService.MessagePage page = ApiService.fetchMessages(session.getId(), null, PAGE_SIZE).join();
+                if (page != null && page.getList() != null && !page.getList().isEmpty()) {
+                    fetched.addAll(convertMessageInfos(session, page.getList()));
+                    usedFetchFallback = true;
+                    boolean more = page.getTotal() > 0
+                            ? page.getTotal() > page.getList().size()
+                            : page.getList().size() >= PAGE_SIZE;
+                    Platform.runLater(() -> {
+                        session.setHasMore(more);
+                        session.setHistoryExhausted(!more);
+                    });
+                }
+            }
+
+            if (fetched.isEmpty()) {
+                return;
+            }
+            fetched.sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
+            LocalDatabase.getInstance().upsertMessagesAsync(fetched, convId);
+
+            // 计算本次离线新增且属于对方发来的未读条数（新设备首次冷启动不刷满屏假红点）
+            long unreadThresholdTs = beforeLocalTs > 0 ? beforeLocalTs : localHighWaterTs;
+            int offlineUnreadDelta = 0;
+            for (MessageItemModel m : fetched) {
+                if (m.isSelf()) continue;
+                boolean isNewBySeq = beforeLocalSeq > 0 && m.getSeq() > beforeLocalSeq;
+                boolean isNewByTs = unreadThresholdTs > 0 && m.getTimestamp() > unreadThresholdTs;
+                if (isNewBySeq || (!usedFetchFallback && beforeLocalCount > 0) || isNewByTs) {
+                    offlineUnreadDelta++;
+                }
+            }
+
+            final int unreadAdd = offlineUnreadDelta;
+            Platform.runLater(() -> {
+                for (MessageItemModel m : fetched) {
+                    session.advanceLocalSeq(m.getSeq());
+                    session.advanceLocalLastMsgTime(m.getTimestamp());
+                    localHighWaterTs = Math.max(localHighWaterTs, m.getTimestamp());
+                }
+                session.setLocalMsgCount(Math.max(session.getLocalMsgCount(), fetched.size()));
+
+                MessageItemModel newest = fetched.get(fetched.size() - 1);
+                if (newest.getTimestamp() >= session.getLastMsgTime()) {
+                    session.setLastMsgType(newest.getType());
+                    session.setLastMsgContent(newest.getContent());
+                    session.setLastUserName(newest.getName());
+                    session.setLastMsgTime(newest.getTimestamp());
+                    session.refreshPreview();
+                }
+
+                // 若该会话已经初始化或正在展示，将增量消息去重并入当前消息列表
+                if (session.isMessageInit() || selectedSession.get() == session) {
+                    List<MessageItemModel> toAdd = deduplicateAgainstSession(session, fetched);
+                    if (!toAdd.isEmpty()) {
+                        session.getMessages().addAll(toAdd);
+                        session.getMessages().sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
+                        session.setPrevMsgId(session.getMessages().get(0).getId());
+                        session.setLocalMsgCount(Math.max(session.getLocalMsgCount(), session.getMessages().size()));
+                        BiConsumer<SessionModel, MessageItemModel> listener = this.onMessageAppended;
+                        if (listener != null) {
+                            listener.accept(session, toAdd.get(toAdd.size() - 1));
+                        }
+                    }
+                }
+
+                if (unreadAdd > 0 && selectedSession.get() != session) {
+                    session.setUnreadCount(session.getUnreadCount() + unreadAdd);
+                    recalcTotalUnread();
+                }
+
+                // 按最新消息时间保持会话列表顺序
+                sessions.sort((a, b) -> Long.compare(b.getLastMsgTime(), a.getLastMsgTime()));
+                LocalDatabase.getInstance().upsertSessionAsync(session);
+            });
+        } catch (Exception e) {
+            log.warn("Offline sync failed for session {}: {}", session.getId(), e.getMessage());
+        } finally {
+            session.setSyncingDelta(false);
+        }
+    }
+
+    /**
+     * Local-First 上滑触顶加载更早历史消息：
+     * 1. 优先查询本地 SQLite（零网络延迟）；
+     * 2. 仅当本地已无更早消息且尚未拉完服务端全量历史时，才穿透请求服务端分页并落盘 SQLite。
      */
     public void loadMoreMessages(SessionModel session, Consumer<Integer> onDone) {
-        if (session == null || !session.isHasMore() || session.isLoadingMore() || session.getPrevMsgId() == null) {
+        if (session == null || !session.isHasMore() || session.isLoadingMore() || session.getMessages().isEmpty()) {
             if (onDone != null) {
                 onDone.accept(0);
             }
             return;
         }
         session.setLoadingMore(true);
-        ApiService.fetchMessages(session.getId(), session.getPrevMsgId(), PAGE_SIZE).whenComplete((page, err) -> {
-            Platform.runLater(() -> {
-                session.setLoadingMore(false);
-                if (err != null || page == null) {
-                    if (onDone != null) {
-                        onDone.accept(0);
+        MessageItemModel oldest = session.getMessages().get(0);
+        long beforeTs = oldest.getTimestamp();
+        long beforeId = oldest.getId() != null ? oldest.getId() : Long.MAX_VALUE;
+
+        LocalDatabase.getInstance().loadOlderMessages(session.getId(), beforeTs, beforeId, PAGE_SIZE)
+                .whenComplete((localOlder, dbErr) -> Platform.runLater(() -> {
+                    List<MessageItemModel> dedupLocal = deduplicateAgainstSession(session, localOlder);
+                    if (!dedupLocal.isEmpty()) {
+                        session.getMessages().addAll(0, dedupLocal);
+                        session.setPrevMsgId(session.getMessages().get(0).getId());
+                        session.setLoadingMore(false);
+                        log.debug("Session {} loaded {} older messages from local SQLite, skipped API",
+                                session.getId(), dedupLocal.size());
+                        if (onDone != null) {
+                            onDone.accept(dedupLocal.size());
+                        }
+                        return;
                     }
-                    return;
-                }
-                List<MessageInfo> rawList = page.getList() != null ? page.getList() : Collections.emptyList();
-                if (rawList.isEmpty()) {
-                    session.setHasMore(false);
-                    if (onDone != null) {
-                        onDone.accept(0);
+
+                    // 本地库已无更早记录：若已知服务端历史已拉完则直接结束
+                    if (session.isHistoryExhausted() || session.getPrevMsgId() == null) {
+                        session.setHasMore(false);
+                        session.setLoadingMore(false);
+                        if (onDone != null) {
+                            onDone.accept(0);
+                        }
+                        return;
                     }
-                    return;
-                }
-                Set<Long> existingIds = new HashSet<>();
-                for (MessageItemModel m : session.getMessages()) {
-                    if (m.getId() != null) {
-                        existingIds.add(m.getId());
-                    }
-                }
-                List<MessageItemModel> older = convertMessageInfos(session, rawList);
-                older.removeIf(m -> m.getId() != null && existingIds.contains(m.getId()));
-                older.sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
-                if (!older.isEmpty()) {
-                    session.getMessages().addAll(0, older);
-                    session.setPrevMsgId(older.get(0).getId());
-                    for (MessageItemModel m : older) {
-                        session.advanceLocalSeq(m.getSeq());
-                    }
-                }
-                boolean more = page.getTotal() > 0
-                        ? page.getTotal() > rawList.size()
-                        : rawList.size() >= PAGE_SIZE;
-                session.setHasMore(more);
-                if (onDone != null) {
-                    onDone.accept(older.size());
-                }
-            });
-        });
+
+                    // 穿透拉取服务端更早一页并持久化到本地 SQLite
+                    ApiService.fetchMessages(session.getId(), session.getPrevMsgId(), PAGE_SIZE).whenComplete((page, err) -> {
+                        Platform.runLater(() -> {
+                            session.setLoadingMore(false);
+                            if (err != null || page == null) {
+                                if (onDone != null) {
+                                    onDone.accept(0);
+                                }
+                                return;
+                            }
+                            List<MessageInfo> rawList = page.getList() != null ? page.getList() : Collections.emptyList();
+                            if (rawList.isEmpty()) {
+                                session.setHasMore(false);
+                                session.setHistoryExhausted(true);
+                                LocalDatabase.getInstance().upsertSessionAsync(session);
+                                if (onDone != null) {
+                                    onDone.accept(0);
+                                }
+                                return;
+                            }
+                            List<MessageItemModel> converted = convertMessageInfos(session, rawList);
+                            List<MessageItemModel> older = deduplicateAgainstSession(session, converted);
+                            older.sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
+                            if (!older.isEmpty()) {
+                                session.getMessages().addAll(0, older);
+                                session.setPrevMsgId(session.getMessages().get(0).getId());
+                                for (MessageItemModel m : older) {
+                                    session.advanceLocalSeq(m.getSeq());
+                                }
+                                LocalDatabase.getInstance().upsertMessagesAsync(older, session.getConversationId());
+                            }
+                            boolean more = page.getTotal() > 0
+                                    ? page.getTotal() > rawList.size()
+                                    : rawList.size() >= PAGE_SIZE;
+                            session.setHasMore(more);
+                            session.setHistoryExhausted(!more);
+                            LocalDatabase.getInstance().upsertSessionAsync(session);
+                            if (onDone != null) {
+                                onDone.accept(older.size());
+                            }
+                        });
+                    });
+                }));
+    }
+
+    private List<MessageItemModel> deduplicateAgainstSession(SessionModel session, List<MessageItemModel> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> existingIds = new HashSet<>();
+        Set<Long> existingSeqs = new HashSet<>();
+        for (MessageItemModel m : session.getMessages()) {
+            if (m.getId() != null) {
+                existingIds.add(m.getId());
+            }
+            if (m.getSeq() > 0) {
+                existingSeqs.add(m.getSeq());
+            }
+        }
+        List<MessageItemModel> filtered = new ArrayList<>(candidates.size());
+        for (MessageItemModel m : candidates) {
+            if (m == null) continue;
+            if (m.getId() != null && existingIds.contains(m.getId())) continue;
+            if (m.getSeq() > 0 && existingSeqs.contains(m.getSeq())) continue;
+            filtered.add(m);
+            if (m.getId() != null) existingIds.add(m.getId());
+            if (m.getSeq() > 0) existingSeqs.add(m.getSeq());
+        }
+        return filtered;
     }
 
     public CompletableFuture<SessionModel> openOrCreateSession(Long receiverId, DeliveryMethod method) {
@@ -326,6 +675,7 @@ public class ChatStore implements Observer {
             return;
         }
         ApiService.deleteUserSession(session.getId());
+        LocalDatabase.getInstance().deleteSessionAsync(session.getId());
         Platform.runLater(() -> {
             sessions.remove(session);
             sessionById.remove(session.getId());
@@ -339,14 +689,69 @@ public class ChatStore implements Observer {
         });
     }
 
+    /**
+     * 同步删除消息：
+     * 1. 立即更新当前会话列表、prevMsgId 与最新消息摘要（同步执行以配合 UI 锁定滚动锚点）；
+     * 2. 同步删除本地 SQLite 消息（按 id + (session_id, seq) 双重匹配）；
+     * 3. 同步调用远程 DELETE 接口删除服务端收件箱/发件箱记录（兼容 box.id 与 msg_id）。
+     */
     public void deleteMessage(SessionModel session, MessageItemModel message) {
         if (session == null || message == null) {
             return;
         }
-        if (message.getId() != null) {
-            ApiService.deleteMessage(message.getId());
+        Runnable applyLocalRemoval = () -> {
+            int size = session.getMessages().size();
+            boolean wasLatest = size > 0 && session.getMessages().get(size - 1) == message;
+            session.getMessages().remove(message);
+
+            if (!session.getMessages().isEmpty()) {
+                session.setPrevMsgId(session.getMessages().get(0).getId());
+                if (wasLatest) {
+                    MessageItemModel latest = session.getMessages().get(session.getMessages().size() - 1);
+                    applyLatestPreview(session, latest);
+                }
+            } else {
+                session.setPrevMsgId(null);
+                if (wasLatest) {
+                    // 当前内存列表删空后，回查本地 SQLite 是否还有更早消息作为摘要
+                    LocalDatabase.getInstance().loadLatestMessage(session.getId())
+                            .thenAccept(latest -> Platform.runLater(() -> applyLatestPreview(session, latest)));
+                }
+            }
+        };
+
+        if (Platform.isFxApplicationThread()) {
+            applyLocalRemoval.run();
+        } else {
+            Platform.runLater(applyLocalRemoval);
         }
-        Platform.runLater(() -> session.getMessages().remove(message));
+
+        if (message.getId() != null) {
+            LocalDatabase.getInstance().deleteMessageAsync(session.getId(), message.getId(), message.getSeq());
+            if (message.getStatus() != MessageStatus.FAILED) {
+                ApiService.deleteMessage(message.getId()).whenComplete((ok, err) -> {
+                    if (err != null || !Boolean.TRUE.equals(ok)) {
+                        log.warn("Remote delete message {} returned ok={}, err={}",
+                                message.getId(), ok, err != null ? err.getMessage() : "none");
+                    }
+                });
+            }
+        }
+    }
+
+    private void applyLatestPreview(SessionModel session, MessageItemModel latest) {
+        if (latest != null) {
+            session.setLastMsgType(latest.getType());
+            session.setLastMsgContent(latest.getContent());
+            session.setLastUserName(latest.getName());
+            session.setLastMsgTime(latest.getTimestamp());
+        } else {
+            session.setLastMsgType(null);
+            session.setLastMsgContent("");
+            session.setLastUserName(null);
+        }
+        session.refreshPreview();
+        LocalDatabase.getInstance().upsertSessionAsync(session);
     }
 
     // ==================== 发送消息 ====================
@@ -471,6 +876,7 @@ public class ChatStore implements Observer {
                             MediaCache.putLocalImage(thumbUrl, info.getThumbnail(), false, 220, 200);
                         }
                     }
+                    MediaCache.cacheLocalVideoFile(videoUrl, file);
                     item.setContent(videoUrl);
                     ChatMessagePacket packet = new ChatMessagePacket(
                             MessageType.VIDEO,
@@ -584,15 +990,19 @@ public class ChatStore implements Observer {
             if (ack.getMsgId() != null && ack.getMsgId() > 0) {
                 item.setId(ack.getMsgId());
             }
+            SessionModel s = sessionById.get(item.getSessionId());
             if (ack.getSeq() != null && ack.getSeq() > 0) {
                 item.setSeq(ack.getSeq());
-                SessionModel s = sessionById.get(item.getSessionId());
                 if (s != null) {
                     s.advanceLocalSeq(ack.getSeq());
                 }
             }
             if (ack.getState() == MessageState.DELIVERED) {
                 item.setStatus(MessageStatus.DELIVERED);
+                LocalDatabase.getInstance().upsertMessageAsync(item, s != null ? s.getConversationId() : null);
+                if (s != null) {
+                    LocalDatabase.getInstance().upsertSessionAsync(s);
+                }
             } else {
                 item.setStatus(MessageStatus.FAILED);
             }
@@ -717,26 +1127,10 @@ public class ChatStore implements Observer {
 
     private void syncAllOnReconnect() {
         ApiService.fetchUserSessions().thenAccept(serverList -> {
-            for (UserSessionInfo srv : serverList) {
-                SessionModel local = srv.getId() != null ? sessionById.get(srv.getId()) : null;
-                if (local == null && srv.getReceiverUserId() != null) {
-                    local = sessionByReceiver.get(srv.getReceiverUserId());
-                }
-                if (local == null) {
-                    continue;
-                }
-                long srvMaxSeq = srv.getMaxSeq() != null ? srv.getMaxSeq() : 0L;
-                String convId = srv.getConversationId() != null ? srv.getConversationId() : local.getConversationId();
-                if (local.isMessageInit() && convId != null && srvMaxSeq > local.getLocalSeq()) {
-                    SessionModel target = local;
-                    ApiService.syncMessages(convId, target.getLocalSeq(), 100).thenAccept(missed -> {
-                        if (missed != null && !missed.isEmpty()) {
-                            List<MessageItemModel> models = convertMessageInfos(target, missed);
-                            Platform.runLater(() -> mergeSynced(target, models));
-                        }
-                    });
-                }
+            if (serverList == null) {
+                return;
             }
+            Platform.runLater(() -> reconcileServerSessionsAndSync(null, serverList));
         }).exceptionally(e -> {
             log.error("Reconnect sync failed", e);
             return null;
@@ -744,18 +1138,11 @@ public class ChatStore implements Observer {
     }
 
     private void mergeSynced(SessionModel session, List<MessageItemModel> incoming) {
-        Set<Long> existingIds = new HashSet<>();
-        for (MessageItemModel m : session.getMessages()) {
-            if (m.getId() != null) {
-                existingIds.add(m.getId());
-            }
-        }
-        List<MessageItemModel> toAdd = new ArrayList<>();
+        List<MessageItemModel> toAdd = deduplicateAgainstSession(session, incoming);
         for (MessageItemModel m : incoming) {
-            if (m.getId() == null || !existingIds.contains(m.getId())) {
-                toAdd.add(m);
+            if (m != null) {
+                session.advanceLocalSeq(m.getSeq());
             }
-            session.advanceLocalSeq(m.getSeq());
         }
         toAdd.sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
         for (MessageItemModel m : toAdd) {
@@ -769,6 +1156,9 @@ public class ChatStore implements Observer {
                 session.getMessages().add(item);
             }
             session.advanceLocalSeq(item.getSeq());
+            session.advanceLocalLastMsgTime(item.getTimestamp());
+            session.setLocalMsgCount(session.getLocalMsgCount() + 1);
+            localHighWaterTs = Math.max(localHighWaterTs, item.getTimestamp());
             session.setLastMsgType(item.getType());
             session.setLastMsgContent(item.getContent());
             session.setLastUserName(item.getName());
@@ -787,9 +1177,20 @@ public class ChatStore implements Observer {
                 sessions.add(0, session);
             }
 
+            LocalDatabase.getInstance().upsertSessionAsync(session);
+            if (item.getStatus() == MessageStatus.DELIVERED) {
+                LocalDatabase.getInstance().upsertMessageAsync(item, session.getConversationId());
+            }
+
             BiConsumer<SessionModel, MessageItemModel> listener = this.onMessageAppended;
             if (listener != null) {
                 listener.accept(session, item);
+            }
+            if (!item.isSelf()) {
+                BiConsumer<SessionModel, MessageItemModel> incomingListener = this.onIncomingMessage;
+                if (incomingListener != null) {
+                    incomingListener.accept(session, item);
+                }
             }
         });
     }
@@ -904,6 +1305,35 @@ public class ChatStore implements Observer {
         }
     }
 
+    private SessionModel mergeServerSessionInto(SessionModel existing, UserSessionInfo info) {
+        existing.setUserId(info.getUserId());
+        existing.setReceiverUserId(info.getReceiverUserId());
+        if (info.getConversationId() != null) {
+            existing.setConversationId(info.getConversationId());
+        }
+        existing.setDeliveryMethod(info.getDeliveryMethod());
+        existing.setName(info.getName());
+        existing.setAvatar(info.getAvatar());
+        long srvTime = info.getLastMsgTime() != null ? info.getLastMsgTime() : 0L;
+        existing.advanceServerLastMsgTime(srvTime);
+        if (srvTime >= existing.getLastMsgTime()) {
+            existing.setLastMsgType(info.getLastMsgType());
+            existing.setLastMsgContent(info.getLastMsgContent());
+            existing.setLastUserName(info.getLastUserName());
+            existing.setLastMessageMetadata(info.getLastMessageMetadata());
+            existing.setLastMsgTime(srvTime);
+        }
+        if (selectedSession.get() != existing) {
+            int srvUnread = info.getUnreadMessageCount() != null ? info.getUnreadMessageCount() : 0;
+            existing.setUnreadCount(Math.max(existing.getUnreadCount(), srvUnread));
+        }
+        if (info.getMaxSeq() != null) {
+            existing.advanceServerMaxSeq(info.getMaxSeq());
+        }
+        existing.refreshPreview();
+        return existing;
+    }
+
     private SessionModel toSessionModel(UserSessionInfo info) {
         SessionModel m = new SessionModel();
         m.setId(info.getId());
@@ -917,10 +1347,12 @@ public class ChatStore implements Observer {
         m.setLastMsgContent(info.getLastMsgContent());
         m.setLastUserName(info.getLastUserName());
         m.setLastMessageMetadata(info.getLastMessageMetadata());
-        m.setLastMsgTime(info.getLastMsgTime() != null ? info.getLastMsgTime() : 0L);
+        long srvTime = info.getLastMsgTime() != null ? info.getLastMsgTime() : 0L;
+        m.setLastMsgTime(srvTime);
+        m.advanceServerLastMsgTime(srvTime);
         m.setUnreadCount(info.getUnreadMessageCount() != null ? info.getUnreadMessageCount() : 0);
         if (info.getMaxSeq() != null) {
-            m.advanceLocalSeq(info.getMaxSeq());
+            m.advanceServerMaxSeq(info.getMaxSeq());
         }
         m.refreshPreview();
         return m;
@@ -981,6 +1413,7 @@ public class ChatStore implements Observer {
             cmdHandler.removeObserver(this.getClass());
             cmdHandler = null;
         }
+        LocalDatabase.getInstance().close();
         for (ScheduledFuture<?> f : ackTimeoutMap.values()) {
             f.cancel(false);
         }
@@ -990,6 +1423,7 @@ public class ChatStore implements Observer {
         sessionByReceiver.clear();
         friendById.clear();
         groupById.clear();
+        localHighWaterTs = 0L;
         Platform.runLater(() -> {
             selectedSession.set(null);
             sessions.clear();

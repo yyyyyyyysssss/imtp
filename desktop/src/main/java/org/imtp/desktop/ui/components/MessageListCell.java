@@ -1,5 +1,8 @@
 package org.imtp.desktop.ui.components;
 
+import javafx.animation.Animation;
+import javafx.animation.Interpolator;
+import javafx.animation.RotateTransition;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.Insets;
@@ -10,6 +13,7 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.MouseButton;
 import javafx.scene.layout.*;
 import javafx.scene.media.Media;
 import javafx.scene.media.MediaPlayer;
@@ -17,6 +21,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Rectangle;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -30,6 +35,7 @@ import org.imtp.desktop.component.OKHttpClientHelper;
 import org.imtp.desktop.enums.MessageStatus;
 import org.imtp.desktop.media.MediaCache;
 import org.imtp.desktop.store.MessageItemModel;
+import org.imtp.desktop.ui.ThemeManager;
 import org.imtp.desktop.util.DateTimeFormatterUtil;
 import org.kordamp.ikonli.feather.Feather;
 import org.kordamp.ikonli.javafx.FontIcon;
@@ -37,7 +43,6 @@ import org.kordamp.ikonli.javafx.FontIcon;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -56,11 +61,11 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     private static final double VIDEO_MAX_H = 200;
 
     private static MediaPlayer activeVoicePlayer;
+    private static ContextMenu activeContextMenu;
 
     private final ListView<MessageItemModel> ownerListView;
     private final Consumer<MessageItemModel> onQuote;
     private final Consumer<MessageItemModel> onDelete;
-    private final BiConsumer<MessageItemModel, Boolean> onRedialCall; // (msg, isVideo)
 
     // 固定骨架节点
     private final VBox rootBox = new VBox(6);
@@ -72,7 +77,9 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     private final Label senderLabel = new Label();
     private final HBox bubbleLineBox = new HBox(8);
     private final StackPane statusBox = new StackPane();
-    private final ProgressIndicator pendingSpinner = new ProgressIndicator();
+    private final FontIcon pendingIcon = new FontIcon(Feather.LOADER);
+    private final RotateTransition pendingSpin = new RotateTransition(Duration.millis(950), pendingIcon);
+    private final StackPane failedBadge = new StackPane();
     private final FontIcon failedIcon = new FontIcon(Feather.ALERT_CIRCLE);
     private final StackPane bubbleContainer = new StackPane();
 
@@ -122,12 +129,10 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     public MessageListCell(
             ListView<MessageItemModel> ownerListView,
             Consumer<MessageItemModel> onQuote,
-            Consumer<MessageItemModel> onDelete,
-            BiConsumer<MessageItemModel, Boolean> onRedialCall) {
+            Consumer<MessageItemModel> onDelete) {
         this.ownerListView = ownerListView;
         this.onQuote = onQuote;
         this.onDelete = onDelete;
-        this.onRedialCall = onRedialCall;
 
         setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         setPadding(new Insets(4, 0, 4, 0));
@@ -154,16 +159,23 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         senderLabel.setManaged(false);
         senderLabel.setVisible(false);
 
-        pendingSpinner.setMaxSize(14, 14);
-        pendingSpinner.setPrefSize(14, 14);
-        failedIcon.setIconSize(16);
-        failedIcon.setIconColor(Color.web("#EF4444"));
-        Tooltip.install(failedIcon, new Tooltip("发送失败"));
+        pendingIcon.setIconSize(14);
+        pendingIcon.getStyleClass().add("ox-status-pending-icon");
+        pendingSpin.setByAngle(360);
+        pendingSpin.setCycleCount(Animation.INDEFINITE);
+        pendingSpin.setInterpolator(Interpolator.LINEAR);
+
+        failedIcon.setIconSize(13);
+        failedIcon.getStyleClass().add("ox-status-failed-icon");
+        failedBadge.getStyleClass().add("ox-status-failed-badge");
+        failedBadge.getChildren().add(failedIcon);
+        Tooltip.install(failedBadge, new Tooltip("发送失败"));
+
         statusBox.setAlignment(Pos.CENTER);
-        statusBox.setMinWidth(18);
-        statusBox.getChildren().addAll(pendingSpinner, failedIcon);
-        pendingSpinner.setVisible(false);
-        failedIcon.setVisible(false);
+        statusBox.setMinWidth(22);
+        statusBox.getChildren().addAll(pendingIcon, failedBadge);
+        pendingIcon.setVisible(false);
+        failedBadge.setVisible(false);
 
         bubbleLineBox.setAlignment(Pos.CENTER_LEFT);
         bubbleLineBox.getChildren().addAll(bubbleContainer, statusBox);
@@ -207,17 +219,24 @@ public class MessageListCell extends ListCell<MessageItemModel> {
 
         imageFallbackLabel.setStyle("-fx-text-fill: -ox-text-muted; -fx-font-size: 12px;");
 
-        ProgressIndicator imgSpinner = new ProgressIndicator();
-        imgSpinner.setMaxSize(28, 28);
-        imagePendingOverlay.getChildren().add(imgSpinner);
-        imagePendingOverlay.setStyle("-fx-background-color: rgba(15, 23, 42, 0.45); -fx-background-radius: 10px;");
+        FontIcon imgSpinIcon = new FontIcon(Feather.UPLOAD_CLOUD);
+        imgSpinIcon.setIconSize(13);
+        imgSpinIcon.getStyleClass().add("ox-status-pending-icon");
+        Label imgPendingText = new Label("上传中...");
+        imgPendingText.getStyleClass().add("ox-media-pending-label");
+        HBox imgPendingPill = new HBox(imgSpinIcon, imgPendingText);
+        imgPendingPill.getStyleClass().add("ox-media-pending-pill");
+        imgPendingPill.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        imagePendingOverlay.getChildren().add(imgPendingPill);
+        imagePendingOverlay.getStyleClass().add("ox-media-pending-overlay");
         imagePendingOverlay.setVisible(false);
 
         imageBubble.setStyle("-fx-background-color: -ox-bg-pill; -fx-background-radius: 10px; " +
                 "-fx-border-color: -ox-border; -fx-border-radius: 10px; -fx-cursor: hand;");
         imageBubble.getChildren().addAll(imageFallbackLabel, imageContentView, imagePendingOverlay);
         imageBubble.setOnMouseClicked(e -> {
-            if (e.getClickCount() == 1 && boundItem != null && boundItem.getStatus() != MessageStatus.PENDING) {
+            if (e.getButton() == MouseButton.PRIMARY && e.getClickCount() == 1
+                    && boundItem != null && boundItem.getStatus() != MessageStatus.PENDING) {
                 Stage owner = getScene() != null && getScene().getWindow() instanceof Stage s ? s : null;
                 ImagePreviewDialog.show(owner, boundItem.getContent());
             }
@@ -233,28 +252,36 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         videoThumbView.setClip(videoClip);
 
         FontIcon playIcon = new FontIcon(Feather.PLAY);
-        playIcon.setIconSize(22);
-        playIcon.setIconColor(Color.WHITE);
+        playIcon.setIconSize(20);
+        playIcon.getStyleClass().add("ox-video-play-icon");
+        StackPane.setMargin(playIcon, new Insets(0, 0, 0, 2));
         videoPlayBadge.getChildren().add(playIcon);
-        videoPlayBadge.setMaxSize(44, 44);
-        videoPlayBadge.setMinSize(44, 44);
-        videoPlayBadge.setStyle("-fx-background-color: rgba(15, 23, 42, 0.62); -fx-background-radius: 999px;");
+        videoPlayBadge.getStyleClass().add("ox-video-play-badge");
+        videoPlayBadge.setMaxSize(46, 46);
+        videoPlayBadge.setMinSize(46, 46);
 
         videoDurationLabel.setStyle("-fx-background-color: rgba(15, 23, 42, 0.68); -fx-text-fill: #FFFFFF; " +
                 "-fx-font-size: 11px; -fx-padding: 2px 6px; -fx-background-radius: 6px;");
         StackPane.setAlignment(videoDurationLabel, Pos.BOTTOM_RIGHT);
         StackPane.setMargin(videoDurationLabel, new Insets(0, 8, 8, 0));
 
-        ProgressIndicator vidSpinner = new ProgressIndicator();
-        vidSpinner.setMaxSize(28, 28);
-        videoPendingOverlay.getChildren().add(vidSpinner);
-        videoPendingOverlay.setStyle("-fx-background-color: rgba(15, 23, 42, 0.55); -fx-background-radius: 10px;");
+        FontIcon vidSpinIcon = new FontIcon(Feather.UPLOAD_CLOUD);
+        vidSpinIcon.setIconSize(13);
+        vidSpinIcon.getStyleClass().add("ox-status-pending-icon");
+        Label vidPendingText = new Label("上传中...");
+        vidPendingText.getStyleClass().add("ox-media-pending-label");
+        HBox vidPendingPill = new HBox(vidSpinIcon, vidPendingText);
+        vidPendingPill.getStyleClass().add("ox-media-pending-pill");
+        vidPendingPill.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        videoPendingOverlay.getChildren().add(vidPendingPill);
+        videoPendingOverlay.getStyleClass().add("ox-media-pending-overlay");
         videoPendingOverlay.setVisible(false);
 
         videoBubble.setStyle("-fx-background-color: #141923; -fx-background-radius: 10px; -fx-cursor: hand;");
         videoBubble.getChildren().addAll(videoThumbView, videoPlayBadge, videoDurationLabel, videoPendingOverlay);
         videoBubble.setOnMouseClicked(e -> {
-            if (boundItem != null && boundItem.getStatus() != MessageStatus.PENDING) {
+            if (e.getButton() == MouseButton.PRIMARY && e.getClickCount() == 1
+                    && boundItem != null && boundItem.getStatus() != MessageStatus.PENDING) {
                 Stage owner = getScene() != null && getScene().getWindow() instanceof Stage s ? s : null;
                 MessageMetadata meta = boundItem.getMetadata();
                 double w = meta != null && meta.getWidth() != null ? meta.getWidth() : 640;
@@ -287,7 +314,8 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         fileBubble.setMaxWidth(260);
         fileBubble.getChildren().addAll(iconBox, infoCol);
         fileBubble.setOnMouseClicked(e -> {
-            if (boundItem != null && boundItem.getContent() != null && boundItem.getContent().startsWith("http")) {
+            if (e.getButton() == MouseButton.PRIMARY && e.getClickCount() == 1
+                    && boundItem != null && boundItem.getContent() != null && boundItem.getContent().startsWith("http")) {
                 downloadFile(boundItem);
             }
         });
@@ -301,7 +329,8 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         voiceBubble.setStyle("-fx-cursor: hand;");
         voiceBubble.getChildren().addAll(voiceIcon, voiceDurationLabel);
         voiceBubble.setOnMouseClicked(e -> {
-            if (boundItem != null && boundItem.getContent() != null) {
+            if (e.getButton() == MouseButton.PRIMARY && e.getClickCount() == 1
+                    && boundItem != null && boundItem.getContent() != null) {
                 playVoiceMessage(boundItem.getContent());
             }
         });
@@ -320,16 +349,17 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         callBubble.setAlignment(Pos.CENTER_LEFT);
         callBubble.setMinWidth(152);
         callBubble.getChildren().addAll(callIconBadge, callTextCol);
-        callBubble.setOnMouseClicked(e -> {
-            if (boundItem != null && onRedialCall != null
-                    && boundItem.getDeliveryMethod() != DeliveryMethod.GROUP) {
-                onRedialCall.accept(boundItem, boundItem.getType() == MessageType.VIDEO_CALL);
-            }
-        });
         bubbleContainer.getChildren().add(callBubble);
     }
 
     private void buildContextMenu() {
+        contextMenu.getStyleClass().add("ox-context-menu");
+        contextMenu.setAutoHide(true);
+
+        FontIcon copyIcon = new FontIcon(Feather.COPY);
+        copyIcon.setIconSize(14);
+        copyMenuItem.setGraphic(copyIcon);
+        copyMenuItem.getStyleClass().add("ox-menu-item");
         copyMenuItem.setOnAction(e -> {
             if (boundItem != null && boundItem.getContent() != null) {
                 ClipboardContent cc = new ClipboardContent();
@@ -337,22 +367,44 @@ public class MessageListCell extends ListCell<MessageItemModel> {
                 Clipboard.getSystemClipboard().setContent(cc);
             }
         });
+
+        FontIcon quoteIcon = new FontIcon(Feather.CORNER_UP_LEFT);
+        quoteIcon.setIconSize(14);
+        quoteMenuItem.setGraphic(quoteIcon);
+        quoteMenuItem.getStyleClass().add("ox-menu-item");
         quoteMenuItem.setOnAction(e -> {
             if (boundItem != null && onQuote != null) {
                 onQuote.accept(boundItem);
             }
         });
+
+        FontIcon deleteIcon = new FontIcon(Feather.TRASH_2);
+        deleteIcon.setIconSize(14);
+        deleteMenuItem.setGraphic(deleteIcon);
+        deleteMenuItem.getStyleClass().addAll("ox-menu-item", "ox-menu-item-danger");
         deleteMenuItem.setOnAction(e -> {
             if (boundItem != null && onDelete != null) {
                 onDelete.accept(boundItem);
             }
         });
+
         contextMenu.getItems().addAll(copyMenuItem, quoteMenuItem, new SeparatorMenuItem(), deleteMenuItem);
+        contextMenu.setOnShowing(e -> {
+            if (contextMenu.getScene() != null) {
+                ThemeManager.attach(contextMenu.getScene());
+            }
+        });
+
         bubbleContainer.setOnContextMenuRequested(e -> {
             if (boundItem == null) {
                 return;
             }
+            e.consume();
+            if (activeContextMenu != null && activeContextMenu.isShowing()) {
+                activeContextMenu.hide();
+            }
             copyMenuItem.setVisible(boundItem.getType() == MessageType.TEXT);
+            activeContextMenu = contextMenu;
             contextMenu.show(bubbleContainer, e.getScreenX(), e.getScreenY());
         });
     }
@@ -369,6 +421,9 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         ++mediaReqSeq;
 
         if (empty || item == null) {
+            pendingSpin.stop();
+            pendingIcon.setVisible(false);
+            failedBadge.setVisible(false);
             setGraphic(null);
             return;
         }
@@ -626,16 +681,25 @@ public class MessageListCell extends ListCell<MessageItemModel> {
 
     private void updateStatusVisual(MessageStatus st) {
         if (boundItem == null || !boundItem.isSelf()) {
-            pendingSpinner.setVisible(false);
-            failedIcon.setVisible(false);
+            pendingSpin.stop();
+            pendingIcon.setVisible(false);
+            failedBadge.setVisible(false);
             imagePendingOverlay.setVisible(false);
             videoPendingOverlay.setVisible(false);
             return;
         }
         boolean isPending = st == MessageStatus.PENDING || st == MessageStatus.SENT;
         boolean isFailed = st == MessageStatus.FAILED;
-        pendingSpinner.setVisible(isPending);
-        failedIcon.setVisible(isFailed);
+        pendingIcon.setVisible(isPending);
+        if (isPending) {
+            if (pendingSpin.getStatus() != Animation.Status.RUNNING) {
+                pendingSpin.play();
+            }
+        } else {
+            pendingSpin.stop();
+            pendingIcon.setRotate(0);
+        }
+        failedBadge.setVisible(isFailed);
         imagePendingOverlay.setVisible(boundItem.getType() == MessageType.IMAGE && st == MessageStatus.PENDING);
         videoPendingOverlay.setVisible(boundItem.getType() == MessageType.VIDEO && st == MessageStatus.PENDING);
         videoPlayBadge.setVisible(!(boundItem.getType() == MessageType.VIDEO && st == MessageStatus.PENDING));

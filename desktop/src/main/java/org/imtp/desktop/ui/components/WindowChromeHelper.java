@@ -6,6 +6,7 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Tooltip;
+import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
 import javafx.stage.Screen;
@@ -62,7 +63,8 @@ public final class WindowChromeHelper {
         dragArea.setOnMouseReleased(e -> state[2] = 0);
 
         dragArea.setOnMouseClicked(e -> {
-            if (e.getClickCount() == 2 && stage.isResizable() && !isInteractiveTarget(e.getTarget())) {
+            if (e.getButton() == MouseButton.PRIMARY && e.getClickCount() == 2
+                    && stage.isResizable() && !isInteractiveTarget(e.getTarget())) {
                 toggleMaximize(stage);
             }
         });
@@ -191,6 +193,28 @@ public final class WindowChromeHelper {
         });
         box.getChildren().add(closeBtn);
         return box;
+    }
+
+    public static void centerOnOwner(Stage popup, Stage owner, double popupWidth, double popupHeight) {
+        if (popup == null) {
+            return;
+        }
+        if (owner != null && owner.isShowing()) {
+            double targetX = owner.getX() + (owner.getWidth() - popupWidth) / 2.0;
+            double targetY = owner.getY() + (owner.getHeight() - popupHeight) / 2.0;
+            Rectangle2D screen = Screen.getScreensForRectangle(
+                            owner.getX(), owner.getY(), Math.max(1, owner.getWidth()), Math.max(1, owner.getHeight()))
+                    .stream()
+                    .findFirst()
+                    .orElse(Screen.getPrimary())
+                    .getVisualBounds();
+            double clampedX = Math.max(screen.getMinX() + 12, Math.min(targetX, screen.getMaxX() - popupWidth - 12));
+            double clampedY = Math.max(screen.getMinY() + 12, Math.min(targetY, screen.getMaxY() - popupHeight - 12));
+            popup.setX(clampedX);
+            popup.setY(clampedY);
+        } else {
+            popup.centerOnScreen();
+        }
     }
 
     private static boolean isMaximized(Stage stage) {

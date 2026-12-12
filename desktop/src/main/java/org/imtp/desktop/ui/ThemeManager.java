@@ -11,16 +11,14 @@ import java.net.URL;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.prefs.Preferences;
+import org.imtp.desktop.storage.AppSettingsStore;
 
 /**
- * 统一双主题管理器（Oxygen 浅色 & 深空暗黑），对齐 web-ui 视觉体系并持久化偏好。
+ * 统一双主题管理器（Oxygen 浅色 & 深空暗黑），偏好统一收口至 AppSettingsStore（settings.json）。
  */
 public final class ThemeManager {
 
-    private static final String PREF_KEY = "oxygen_dark_mode";
-    private static final Preferences PREFS = Preferences.userNodeForPackage(ThemeManager.class);
-    private static final BooleanProperty DARK_MODE = new SimpleBooleanProperty(PREFS.getBoolean(PREF_KEY, false));
+    private static final BooleanProperty DARK_MODE = new SimpleBooleanProperty(AppSettingsStore.get().isDarkMode());
     private static final Set<Scene> TRACKED_SCENES = Collections.newSetFromMap(new WeakHashMap<>());
 
     private static final String BASE_CSS = resource("/css/oxygen-base.css");
@@ -51,7 +49,7 @@ public final class ThemeManager {
             return;
         }
         DARK_MODE.set(dark);
-        PREFS.putBoolean(PREF_KEY, dark);
+        AppSettingsStore.update(s -> s.setDarkMode(dark));
         applyGlobalUserAgent(dark);
         for (Scene scene : TRACKED_SCENES) {
             applyToScene(scene);
@@ -74,12 +72,12 @@ public final class ThemeManager {
 
     private static void applyToScene(Scene scene) {
         scene.getStylesheets().removeAll(BASE_CSS, LIGHT_CSS, DARK_CSS);
-        if (BASE_CSS != null) {
-            scene.getStylesheets().add(BASE_CSS);
-        }
         String themeCss = DARK_MODE.get() ? DARK_CSS : LIGHT_CSS;
         if (themeCss != null) {
             scene.getStylesheets().add(themeCss);
+        }
+        if (BASE_CSS != null) {
+            scene.getStylesheets().add(BASE_CSS);
         }
         if (scene.getRoot() != null) {
             scene.getRoot().getStyleClass().removeAll("theme-light", "theme-dark");

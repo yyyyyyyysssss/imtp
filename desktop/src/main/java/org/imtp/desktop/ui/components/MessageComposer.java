@@ -17,6 +17,7 @@ import javafx.stage.Popup;
 import lombok.extern.slf4j.Slf4j;
 import org.imtp.common.enums.MessageType;
 import org.imtp.common.packet.MessageQuote;
+import org.imtp.desktop.storage.AppSettingsStore;
 import org.imtp.desktop.store.MessageItemModel;
 import org.kordamp.ikonli.feather.Feather;
 import org.kordamp.ikonli.javafx.FontIcon;
@@ -129,7 +130,10 @@ public class MessageComposer extends VBox {
                 pendingAttachments.add(f);
             }
         }
-        inputArea.requestFocus();
+        javafx.application.Platform.runLater(() -> {
+            inputArea.requestFocus();
+            inputArea.positionCaret(inputArea.getLength());
+        });
     }
 
     private void buildQuoteBar() {
@@ -240,18 +244,30 @@ public class MessageComposer extends VBox {
         inputArea.setMinHeight(46);
         inputArea.setMaxHeight(120);
 
-        // 根据行数自动平滑调整输入框高度
+        // 根据行数自动平滑调整输入框高度，并同步聚焦外框高亮
+        inputArea.focusedProperty().addListener((obs, wasFocused, isFocused) -> {
+            card.getStyleClass().remove("is-focused");
+            if (isFocused) {
+                card.getStyleClass().add("is-focused");
+            }
+        });
         inputArea.textProperty().addListener((obs, oldText, newText) -> {
             int lines = newText == null ? 1 : Math.min(5, Math.max(2, newText.split("\n", -1).length));
             inputArea.setPrefRowCount(lines);
         });
 
-        // 拦截 Enter 发送、Ctrl+V 粘贴剪贴板截图
+        // 拦截 Enter / Ctrl+Enter 发送（实时联动设置项）、Ctrl+V 粘贴剪贴板截图
         inputArea.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (event.getCode() == KeyCode.ENTER && !event.isShiftDown() && !event.isControlDown()) {
-                event.consume();
-                triggerSend();
-                return;
+            if (event.getCode() == KeyCode.ENTER) {
+                boolean ctrlMode = AppSettingsStore.get().isSendWithCtrlEnter();
+                boolean shouldSend = ctrlMode
+                        ? (event.isControlDown() || event.isShortcutDown())
+                        : (!event.isShiftDown() && !event.isControlDown() && !event.isShortcutDown());
+                if (shouldSend) {
+                    event.consume();
+                    triggerSend();
+                    return;
+                }
             }
             if (event.getCode() == KeyCode.V && (event.isControlDown() || event.isShortcutDown())) {
                 if (tryPasteClipboardMedia()) {
@@ -269,8 +285,17 @@ public class MessageComposer extends VBox {
         sendBtn.setGraphicTextGap(6);
         sendBtn.setOnAction(e -> triggerSend());
 
-        Label hintLabel = new Label("Enter 发送 · Shift+Enter 换行");
+        Label hintLabel = new Label();
         hintLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: -ox-text-muted;");
+        Runnable syncHint = () -> {
+            boolean ctrlMode = AppSettingsStore.get().isSendWithCtrlEnter();
+            hintLabel.setText(ctrlMode ? "Ctrl+Enter 发送 · Enter 换行" : "Enter 发送 · Shift+Enter 换行");
+            inputArea.setPromptText(ctrlMode
+                    ? "输入消息... (Ctrl+Enter 发送，支持粘贴截图或拖拽文件)"
+                    : "输入消息... (Enter 发送，Shift+Enter 换行，支持粘贴截图或拖拽文件)");
+        };
+        syncHint.run();
+        AppSettingsStore.addListener(s -> javafx.application.Platform.runLater(syncHint));
         Region bottomSpacer = new Region();
         HBox.setHgrow(bottomSpacer, Priority.ALWAYS);
 
@@ -298,6 +323,10 @@ public class MessageComposer extends VBox {
         if (!text.isEmpty() && onSendText != null) {
             onSendText.accept(text, quote);
         }
+        javafx.application.Platform.runLater(() -> {
+            inputArea.requestFocus();
+            inputArea.positionCaret(0);
+        });
     }
 
     private boolean tryPasteClipboardMedia() {

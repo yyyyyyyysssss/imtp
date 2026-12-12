@@ -1,5 +1,6 @@
-/* Oxygen 深空暗黑主题 Token（与 web-ui 保持统一） */
-.root {
+/* Oxygen 深空暗黑主题 Token（同时挂载到 .root 与 .list-cell，消除 VirtualFlow 离屏测高时的 CSS 查找警告） */
+.root,
+.list-cell {
     -ox-bg-rail: #0B0E14;
     -ox-bg-sidebar: #11151E;
     -ox-bg-chat: #0E121A;
@@ -17,6 +18,8 @@
     -ox-text-primary: #F1F5F9;
     -ox-text-secondary: #94A3B8;
     -ox-text-muted: #64748B;
+    -ox-session-preview-text: #8896AB;
+    -ox-modal-backdrop: rgba(5, 8, 15, 0.62);
 
     -ox-accent: #5E6AD2;
     -ox-accent-hover: #6E7BF2;
@@ -38,4 +41,9 @@
     -ox-online: #22C55E;
     -ox-connecting: #F59E0B;
     -ox-offline: #F87171;
+
+    -ox-scrollbar-thumb: rgba(255, 255, 255, 0.22);
+    -ox-scrollbar-thumb-hover: rgba(255, 255, 255, 0.40);
+    -ox-preview-canvas: #0B0E14;
+    -ox-preview-bar: #151B27;
 }

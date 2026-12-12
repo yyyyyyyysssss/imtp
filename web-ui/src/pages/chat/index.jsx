@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Input } from 'antd';
-import { SearchOutlined, MessageOutlined } from '@ant-design/icons';
+import { SearchOutlined } from '@ant-design/icons';
+import OxygenLogo from '../../components/oxygen-logo';
 import { HomeContext, useWebSocket } from '../../context';
 import { getBit } from '../../utils';
 import ChatItem from './chat-item';
@@ -431,9 +432,7 @@ const Chat = () => {
                         <ChatItem key={selectedSessionId} sessionId={selectedSessionId} />
                     ) : (
                         <div className="oxygen-chat-empty-stage">
-                            <div className="oxygen-empty-badge">
-                                <MessageOutlined />
-                            </div>
+                            <OxygenLogo size={64} />
                             <h3 className="oxygen-empty-title">Oxygen</h3>
                             <p className="oxygen-empty-desc">从左侧选择一个会话，或前往联系人发起新对话</p>
                         </div>

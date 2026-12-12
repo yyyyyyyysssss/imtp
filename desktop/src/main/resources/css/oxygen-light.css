@@ -1,5 +1,6 @@
-/* Oxygen 浅色主题 Token（与 web-ui 保持统一） */
-.root {
+/* Oxygen 浅色主题 Token（同时挂载到 .root 与 .list-cell，消除 VirtualFlow 离屏测高时的 CSS 查找警告） */
+.root,
+.list-cell {
     -ox-bg-rail: #F1F4F9;
     -ox-bg-sidebar: #FFFFFF;
     -ox-bg-chat: #F6F8FC;
@@ -17,6 +18,8 @@
     -ox-text-primary: #0F172A;
     -ox-text-secondary: #475569;
     -ox-text-muted: #94A3B8;
+    -ox-session-preview-text: #64748B;
+    -ox-modal-backdrop: rgba(15, 23, 42, 0.36);
 
     -ox-accent: #2563EB;
     -ox-accent-hover: #1D4ED8;
@@ -38,4 +41,9 @@
     -ox-online: #22C55E;
     -ox-connecting: #F59E0B;
     -ox-offline: #EF4444;
+
+    -ox-scrollbar-thumb: rgba(15, 23, 42, 0.28);
+    -ox-scrollbar-thumb-hover: rgba(15, 23, 42, 0.48);
+    -ox-preview-canvas: #EEF2F8;
+    -ox-preview-bar: #FFFFFF;
 }

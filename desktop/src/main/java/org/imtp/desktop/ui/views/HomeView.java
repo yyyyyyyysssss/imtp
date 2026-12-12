@@ -1,15 +1,26 @@
 package org.imtp.desktop.ui.views;
 
+import javafx.animation.Animation;
+import javafx.animation.FadeTransition;
+import javafx.animation.Interpolator;
+import javafx.animation.ParallelTransition;
+import javafx.animation.RotateTransition;
+import javafx.animation.ScaleTransition;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.scene.control.Alert;
+import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
+import javafx.scene.control.TextInputControl;
 import javafx.scene.control.Tooltip;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 import javafx.scene.shape.Circle;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 import org.imtp.common.packet.body.UserInfo;
 import org.imtp.desktop.Client;
 import org.imtp.desktop.store.ChatStore;
@@ -23,15 +34,20 @@ import org.kordamp.ikonli.javafx.FontIcon;
 import java.util.function.BiConsumer;
 
 /**
- * Oxygen 三栏主界面框架（极窄图标导航轨 + 侧边列表 + 主工作区 + 无边框顶部窗口控制条）
+ * Oxygen 三栏主界面框架（极窄图标导航轨 + 侧边列表 + 主工作区 + 无边框顶部窗口控制条 + 主题模态层/全局 Loading）
  */
-public class HomeView extends BorderPane {
+public class HomeView extends StackPane {
 
     private enum Panel { CHAT, CONTACTS, GROUPS }
 
     private final Stage stage;
     private final ChatStore store = ChatStore.getInstance();
     private final Runnable onLogout;
+
+    private final BorderPane shellPane = new BorderPane();
+    private final StackPane overlayLayer = new StackPane();
+    private RotateTransition loadingSpin;
+    private boolean loadingActive = false;
 
     private final SmartAvatar userAvatar = new SmartAvatar(40, true);
     private final Circle statusDot = new Circle(5.5);
@@ -72,11 +88,62 @@ public class HomeView extends BorderPane {
 
         StackPane rightContainer = new StackPane(workspaceStack, winControls);
 
-        setLeft(rail);
-        setCenter(rightContainer);
+        shellPane.setLeft(rail);
+        shellPane.setCenter(rightContainer);
+
+        overlayLayer.getStyleClass().add("ox-modal-backdrop");
+        overlayLayer.setAlignment(Pos.CENTER);
+        overlayLayer.setManaged(false);
+        overlayLayer.setVisible(false);
+
+        getChildren().addAll(shellPane, overlayLayer);
 
         switchPanel(Panel.CHAT);
         bindUserAndConnection();
+        installClickOutsideBlur();
+    }
+
+    /**
+     * 点击输入控件外部的非聚焦区域时，主动将焦点移回主容器，避免输入框一直处于聚焦状态。
+     */
+    private void installClickOutsideBlur() {
+        addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            Scene scene = getScene();
+            if (scene == null) {
+                return;
+            }
+            Node focusOwner = scene.getFocusOwner();
+            if (!(focusOwner instanceof TextInputControl)) {
+                return;
+            }
+            Node target = event.getTarget() instanceof Node n ? n : null;
+            if (target != null && (isDescendantOf(target, focusOwner) || isInsideTextInput(target))) {
+                return;
+            }
+            requestFocus();
+        });
+    }
+
+    private static boolean isDescendantOf(Node node, Node ancestor) {
+        Node cur = node;
+        while (cur != null) {
+            if (cur == ancestor) {
+                return true;
+            }
+            cur = cur.getParent();
+        }
+        return false;
+    }
+
+    private static boolean isInsideTextInput(Node node) {
+        Node cur = node;
+        while (cur != null) {
+            if (cur instanceof TextInputControl) {
+                return true;
+            }
+            cur = cur.getParent();
+        }
+        return false;
     }
 
     private VBox buildNavRail() {
@@ -109,16 +176,23 @@ public class HomeView extends BorderPane {
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
 
+        Button settingsBtn = new Button();
+        settingsBtn.getStyleClass().add("ox-nav-btn");
+        FontIcon settingsIcon = new FontIcon(Feather.SETTINGS);
+        settingsIcon.setIconSize(19);
+        settingsBtn.setGraphic(settingsIcon);
+        settingsBtn.setTooltip(new Tooltip("系统设置与缓存管理"));
+        settingsBtn.setOnAction(e -> SettingsDialog.show(stage));
+
         Button themeBtn = new Button();
         themeBtn.getStyleClass().add("ox-nav-btn");
         FontIcon themeIcon = new FontIcon(ThemeManager.isDark() ? Feather.SUN : Feather.MOON);
         themeIcon.setIconSize(19);
         themeBtn.setGraphic(themeIcon);
         themeBtn.setTooltip(new Tooltip("切换浅色 / 深空暗黑主题"));
-        themeBtn.setOnAction(e -> {
-            ThemeManager.toggle();
-            themeIcon.setIconCode(ThemeManager.isDark() ? Feather.SUN : Feather.MOON);
-        });
+        themeBtn.setOnAction(e -> ThemeManager.toggle());
+        ThemeManager.darkModeProperty().addListener((obs, o, dark) ->
+                themeIcon.setIconCode(dark ? Feather.SUN : Feather.MOON));
 
         Button logoutBtn = new Button();
         logoutBtn.getStyleClass().addAll("ox-nav-btn", "ox-nav-btn-danger");
@@ -128,7 +202,7 @@ public class HomeView extends BorderPane {
         logoutBtn.setTooltip(new Tooltip("退出登录"));
         logoutBtn.setOnAction(e -> confirmLogout());
 
-        VBox bottomGroup = new VBox(8, themeBtn, logoutBtn);
+        VBox bottomGroup = new VBox(8, settingsBtn, themeBtn, logoutBtn);
         bottomGroup.setAlignment(Pos.CENTER);
 
         rail.getChildren().addAll(avatarWrap, navGroup, spacer, bottomGroup);
@@ -201,13 +275,142 @@ public class HomeView extends BorderPane {
     }
 
     private void confirmLogout() {
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION, "确定要退出当前账号吗？", ButtonType.OK, ButtonType.CANCEL);
-        alert.initOwner(stage);
-        alert.setHeaderText("退出登录");
-        alert.showAndWait().ifPresent(btn -> {
-            if (btn == ButtonType.OK && onLogout != null) {
+        if (loadingActive) {
+            return;
+        }
+
+        StackPane iconBadge = new StackPane();
+        iconBadge.getStyleClass().add("ox-modal-icon-danger");
+        FontIcon icon = new FontIcon(Feather.LOG_OUT);
+        icon.setIconSize(19);
+        iconBadge.getChildren().add(icon);
+
+        Label title = new Label("退出登录");
+        title.getStyleClass().add("ox-modal-title");
+
+        Label desc = new Label("确定要退出当前账号吗？退出后将断开实时连接并返回登录界面。");
+        desc.getStyleClass().add("ox-modal-desc");
+        desc.setWrapText(true);
+
+        VBox textCol = new VBox(5, title, desc);
+        textCol.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(textCol, Priority.ALWAYS);
+
+        HBox bodyRow = new HBox(14, iconBadge, textCol);
+        bodyRow.setAlignment(Pos.TOP_LEFT);
+
+        Button cancelBtn = new Button("取消");
+        cancelBtn.getStyleClass().add("ox-modal-cancel-btn");
+        cancelBtn.setOnAction(e -> dismissOverlay());
+
+        Button confirmBtn = new Button("确认退出");
+        confirmBtn.getStyleClass().add("ox-modal-danger-btn");
+        confirmBtn.setOnAction(e -> {
+            if (onLogout != null) {
                 onLogout.run();
             }
         });
+
+        HBox actionBar = new HBox(10, cancelBtn, confirmBtn);
+        actionBar.setAlignment(Pos.CENTER_RIGHT);
+
+        VBox dialogCard = new VBox(20, bodyRow, actionBar);
+        dialogCard.getStyleClass().add("ox-modal-card");
+        dialogCard.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        dialogCard.setOnMouseClicked(MouseEvent::consume);
+
+        overlayLayer.setOnMouseClicked(e -> {
+            if (!loadingActive && e.getTarget() == overlayLayer) {
+                dismissOverlay();
+            }
+        });
+        overlayLayer.setOnKeyPressed((KeyEvent e) -> {
+            if (!loadingActive && e.getCode() == KeyCode.ESCAPE) {
+                e.consume();
+                dismissOverlay();
+            }
+        });
+
+        showOverlayCard(dialogCard);
+        cancelBtn.requestFocus();
+    }
+
+    /**
+     * 展示覆盖整个主窗口的全局加载态（退出登录 / 安全关闭时阻止重复交互）
+     */
+    public void showGlobalLoading(String titleText, String subtitleText) {
+        loadingActive = true;
+        stopLoadingSpin();
+
+        StackPane spinnerBadge = new StackPane();
+        spinnerBadge.getStyleClass().add("ox-loading-spinner-badge");
+        FontIcon spinIcon = new FontIcon(Feather.LOADER);
+        spinIcon.setIconSize(20);
+        spinIcon.getStyleClass().add("ox-loading-spinner-icon");
+        spinnerBadge.getChildren().add(spinIcon);
+
+        loadingSpin = new RotateTransition(Duration.millis(860), spinIcon);
+        loadingSpin.setByAngle(360);
+        loadingSpin.setCycleCount(Animation.INDEFINITE);
+        loadingSpin.setInterpolator(Interpolator.LINEAR);
+        loadingSpin.play();
+
+        Label title = new Label(titleText != null ? titleText : "请稍候...");
+        title.getStyleClass().add("ox-loading-title");
+
+        VBox card = new VBox(10, spinnerBadge, title);
+        card.setAlignment(Pos.CENTER);
+        if (subtitleText != null && !subtitleText.isBlank()) {
+            Label sub = new Label(subtitleText);
+            sub.getStyleClass().add("ox-loading-sub");
+            card.getChildren().add(sub);
+        }
+        card.getStyleClass().add("ox-loading-card");
+        card.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+
+        overlayLayer.setOnMouseClicked(MouseEvent::consume);
+        overlayLayer.setOnKeyPressed(KeyEvent::consume);
+        showOverlayCard(card);
+    }
+
+    public void hideGlobalLoading() {
+        loadingActive = false;
+        dismissOverlay();
+    }
+
+    private void showOverlayCard(Region card) {
+        overlayLayer.getChildren().setAll(card);
+        overlayLayer.setManaged(true);
+        overlayLayer.setVisible(true);
+        overlayLayer.setOpacity(0);
+        card.setScaleX(0.95);
+        card.setScaleY(0.95);
+
+        FadeTransition fade = new FadeTransition(Duration.millis(150), overlayLayer);
+        fade.setFromValue(0);
+        fade.setToValue(1);
+
+        ScaleTransition scale = new ScaleTransition(Duration.millis(160), card);
+        scale.setFromX(0.95);
+        scale.setFromY(0.95);
+        scale.setToX(1.0);
+        scale.setToY(1.0);
+        scale.setInterpolator(Interpolator.EASE_OUT);
+
+        new ParallelTransition(fade, scale).play();
+    }
+
+    private void dismissOverlay() {
+        stopLoadingSpin();
+        overlayLayer.setManaged(false);
+        overlayLayer.setVisible(false);
+        overlayLayer.getChildren().clear();
+    }
+
+    private void stopLoadingSpin() {
+        if (loadingSpin != null) {
+            loadingSpin.stop();
+            loadingSpin = null;
+        }
     }
 }

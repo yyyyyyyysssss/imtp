@@ -86,7 +86,7 @@ public class UserSocialController extends BaseController{
 
     @DeleteMapping("/userMessage/{userId}")
     public Result<Boolean> userMessage(@PathVariable(name = "userId") String userId,@RequestBody @Validated IdOnlyDTO idOnlyDTO){
-        Boolean deleted = userSocialService.deleteMessage(idOnlyDTO.getId());
+        Boolean deleted = userSocialService.deleteMessage(userId, idOnlyDTO.getId());
         return ResultGenerator.ok(deleted);
     }
 

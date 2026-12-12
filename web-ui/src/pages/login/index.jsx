@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useLayoutEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button, Flex, Tabs, Form, Input, Checkbox, Avatar, message } from "antd"
+import { Button, Flex, Tabs, Form, Input, Checkbox, message } from "antd"
 import Icon, { UserOutlined, LockOutlined, MobileOutlined, MailOutlined, GithubOutlined, GoogleOutlined, CloseOutlined } from '@ant-design/icons'
 import { MicrosoftOutlined, SelfOutlined } from '../../components/customIcon'
-import Cookies from 'js-cookie'
+import OxygenLogo from '../../components/oxygen-logo'
 import './index.less'
 import 'antd/dist/reset.css'
-import tmpImg from '../../assets/img/tmp.jpg'
 import TabPane from 'antd/es/tabs/TabPane'
 import { urlParamParse } from '../../utils'
 import { fetchOAuth2ClientConfig, login, loginByOTT, oauth2Login, sendEmailVerificationCode } from '../../api/ApiService'
@@ -293,7 +292,7 @@ const Login = () => {
                         )}
                     </Flex>
                     <Flex flex={2} style={{ width: '100%' }} justify='center' align='center'>
-                        <Avatar size={100} src={tmpImg} draggable={false} />
+                        <OxygenLogo size={76} />
                     </Flex>
                     <Flex flex={7} style={{ width: '100%', padding: '30px' }} justify='center' align='flex-start'>
                         <Form form={form} name="normal_login" className="login-flex drag" style={{ width: '100%' }} onFinish={onFinish}>

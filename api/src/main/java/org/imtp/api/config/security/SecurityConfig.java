@@ -134,8 +134,8 @@ public class SecurityConfig {
                             .requestMatchers(securityProperties.getAuthorize().getAuthenticated().toArray(new String[0])).authenticated()
                             //基于请求头apikey授权
                             .requestMatchers(securityProperties.requestHeadAuthenticationPath()).hasAuthority(ApikeyAuthenticationProvider.APIKEY_ROLE_CODE)
-                            //基于用户id路径参数的授权
-                            .requestMatchers("/api/social/*/{userId}")
+                            //基于用户id路径参数的授权（兼容 /api/social/userMessage/{userId}/sync 等子路径）
+                            .requestMatchers("/api/social/*/{userId}", "/api/social/*/{userId}/**")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     pathVariableGuard.checkUserId(authentication.get(),context.getVariables().get("userId"))
                             ))

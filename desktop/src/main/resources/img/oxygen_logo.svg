@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- 蓝青翠绿高质感渐变（电光蓝 → 天蓝 → 翡翠青） -->
+    <linearGradient id="ox-bg-grad" x1="24" y1="16" x2="488" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E4AE9" />
+      <stop offset="50%" stop-color="#1496EB" />
+      <stop offset="100%" stop-color="#00E5B8" />
+    </linearGradient>
+
+    <!-- 顶部极柔和丝绸光泽 -->
+    <radialGradient id="ox-bg-sheen" cx="150" cy="110" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- 纸飞机底部折翼 3D 柔影渐变 -->
+    <linearGradient id="ox-fold-shade" x1="255" y1="318" x2="296" y2="278" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B8E0FA" />
+      <stop offset="55%" stop-color="#D9EEFD" />
+      <stop offset="100%" stop-color="#F2FAFF" />
+    </linearGradient>
+
+    <!-- 精准等距平行斜切遮罩：上下双切口与纸飞机双翼严格平行且留白均匀 -->
+    <mask id="ox-ring-cutout">
+      <rect width="512" height="512" fill="#FFFFFF" />
+      <polygon points="228,197 466,133 466,166 349,325 244,264" fill="#000000" />
+    </mask>
+  </defs>
+
+  <!-- 1. 苹果式连续曲率圆角方形底板（Squircle） -->
+  <path
+    d="M 118,0 H 394 C 468,0 512,44 512,118 V 394 C 512,468 468,512 394,512 H 118 C 44,512 0,468 0,394 V 118 C 0,44 44,0 118,0 Z"
+    fill="url(#ox-bg-grad)"
+  />
+  <path
+    d="M 118,0 H 394 C 468,0 512,44 512,118 V 394 C 512,468 468,512 394,512 H 118 C 44,512 0,468 0,394 V 118 C 0,44 44,0 118,0 Z"
+    fill="url(#ox-bg-sheen)"
+  />
+
+  <!-- 2. 居中粗白 O 字圆环（带与纸翼平行等距的利落斜切缺口） -->
+  <circle
+    cx="256"
+    cy="256"
+    r="150"
+    stroke="#FFFFFF"
+    stroke-width="40"
+    mask="url(#ox-ring-cutout)"
+  />
+
+  <!-- 3. 3D 折纸极速纸飞机（穿过 O 环右侧破空而出） -->
+  <!-- 3a. 纸飞机底部立面阴影折翼 -->
+  <polygon points="255,318 273,270 299,289" fill="url(#ox-fold-shade)" />
+
+  <!-- 3b. 左侧龙骨白边（无缝衔接底尖与上翼内折角） -->
+  <polygon points="242,253 255,318 262,300 254,258" fill="#FFFFFF" />
+
+  <!-- 3c. 上左主白翼 -->
+  <polygon points="436,158 192,223 243,254 405,174" fill="#FFFFFF" />
+
+  <!-- 3d. 下右主白翼 -->
+  <polygon points="436,158 272,271 334,315" fill="#FFFFFF" />
+</svg>

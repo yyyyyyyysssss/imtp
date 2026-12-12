@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -71,30 +72,31 @@ public class UserSocialServiceImpl implements UserSocialService {
             return List.of();
         }
         List<Long> sessionIds = userSessionInfos.stream().map(UserSessionInfo::getId).toList();
-        //获取每个会话关联的最新消息
+        // 获取每个会话关联的最新消息（即使暂无消息，也不可提前返回，需继续填充 conversationId 与 maxSeq）
         List<UserMessageBox> latestMessageIdsBySessionIds = userMessageBoxMapper.findLatestMessage(sessionIds);
-        if (latestMessageIdsBySessionIds.isEmpty()) {
-            return userSessionInfos;
-        }
-        Map<Long, Long> sessionMesageMap = latestMessageIdsBySessionIds.stream().collect(Collectors.toMap(UserMessageBox::getSessionId, UserMessageBox::getMsgId));
-        List<MessageInfo> latestMessageInfos = messageMapper.findLatestMessageInfoByIds(sessionMesageMap.values());
-        if (!latestMessageInfos.isEmpty()) {
-            Map<Long, MessageInfo> latestMessageInfoMap = latestMessageInfos.stream().collect(Collectors.toMap(MessageInfo::getId, a -> a));
-            userSessionInfos = userSessionInfos.stream().peek(p -> {
-                Long messageId = sessionMesageMap.get(p.getId());
-                if (messageId != null) {
-                    MessageInfo messageInfo = latestMessageInfoMap.get(messageId);
-                    if (messageInfo != null) {
-                        p.setLastMsgType(MessageType.findByValue(messageInfo.getType()));
-                        p.setLastMsgContent(messageInfo.getContent());
-                        p.setLastMsgTime(messageInfo.getSendTime());
-                        p.setLastUserName(messageInfo.getName());
-                        p.setLastMessageMetadata(messageInfo.getContentMetadata());
+        if (latestMessageIdsBySessionIds != null && !latestMessageIdsBySessionIds.isEmpty()) {
+            Map<Long, Long> sessionMesageMap = latestMessageIdsBySessionIds.stream()
+                    .collect(Collectors.toMap(UserMessageBox::getSessionId, UserMessageBox::getMsgId, (a, b) -> a));
+            List<MessageInfo> latestMessageInfos = messageMapper.findLatestMessageInfoByIds(sessionMesageMap.values());
+            if (latestMessageInfos != null && !latestMessageInfos.isEmpty()) {
+                Map<Long, MessageInfo> latestMessageInfoMap = latestMessageInfos.stream()
+                        .collect(Collectors.toMap(MessageInfo::getId, a -> a, (a, b) -> a));
+                userSessionInfos = userSessionInfos.stream().peek(p -> {
+                    Long messageId = sessionMesageMap.get(p.getId());
+                    if (messageId != null) {
+                        MessageInfo messageInfo = latestMessageInfoMap.get(messageId);
+                        if (messageInfo != null) {
+                            p.setLastMsgType(MessageType.findByValue(messageInfo.getType()));
+                            p.setLastMsgContent(messageInfo.getContent());
+                            p.setLastMsgTime(messageInfo.getSendTime());
+                            p.setLastUserName(messageInfo.getName());
+                            p.setLastMessageMetadata(messageInfo.getContentMetadata());
+                        }
                     }
-                }
-            }).toList();
+                }).toList();
+            }
         }
-        // 填充逻辑会话 ID 与最新 maxSeq
+        // 填充逻辑会话 ID 与最新 maxSeq（优先查 conversation_seq，缺失时回源 im_msg 兜底）
         List<String> convIds = new ArrayList<>(userSessionInfos.size());
         for (UserSessionInfo info : userSessionInfos) {
             if (info.getUserId() != null && info.getReceiverUserId() != null && info.getDeliveryMethod() != null) {
@@ -105,12 +107,21 @@ public class UserSocialServiceImpl implements UserSocialService {
         }
         if (!convIds.isEmpty()) {
             List<ConversationSeq> seqList = conversationSeqMapper.findByConversationIds(convIds);
-            Map<String, Long> seqMap = seqList == null ? Map.of() : seqList.stream()
+            Map<String, Long> seqMap = seqList == null ? new HashMap<>() : seqList.stream()
                     .filter(c -> c != null && c.getConversationId() != null && c.getMaxSeq() != null)
                     .collect(Collectors.toMap(ConversationSeq::getConversationId, ConversationSeq::getMaxSeq, Math::max));
             for (UserSessionInfo info : userSessionInfos) {
-                if (info.getConversationId() != null) {
-                    info.setMaxSeq(seqMap.getOrDefault(info.getConversationId(), 0L));
+                String convId = info.getConversationId();
+                if (convId != null) {
+                    long maxSeq = seqMap.getOrDefault(convId, 0L);
+                    if (maxSeq <= 0 && info.getLastMsgTime() != null) {
+                        Long fallback = messageMapper.findMaxSeqByConversationId(convId);
+                        if (fallback != null && fallback > 0) {
+                            maxSeq = fallback;
+                            seqMap.put(convId, maxSeq);
+                        }
+                    }
+                    info.setMaxSeq(maxSeq);
                 }
             }
         }
@@ -261,10 +272,9 @@ public class UserSocialServiceImpl implements UserSocialService {
         if (conversationId != null && messageDTO.getSeq() != null && messageDTO.getSeq() > 0) {
             conversationSeqMapper.upsertMaxSeq(conversationId, messageDTO.getSeq());
         }
-        //获取会话id
-        Map<Long, Long> map;
+        // 获取所有参与方的会话记录（包含已逻辑删除的会话，确保离线消息到达时自动创建或复活会话）
         QueryWrapper<Session> sessionQueryWrapper = new QueryWrapper<>();
-        sessionQueryWrapper.select("id","user_id");
+        sessionQueryWrapper.select("id", "user_id", "is_deleted");
         if (messageDTO.getDeliveryMethod().equals(DeliveryMethod.SINGLE)) {
             sessionQueryWrapper
                     .eq("user_id", messageDTO.getSenderUserId())
@@ -275,32 +285,53 @@ public class UserSocialServiceImpl implements UserSocialService {
         } else {
             sessionQueryWrapper.eq("receiver_user_id", messageDTO.getReceiverUserId());
         }
-        List<Session> sessions = sessionMapper.selectList(sessionQueryWrapper);
-        map = sessions.stream().collect(Collectors.toMap(Session::getUserId, Session::getId));
+        List<Session> existingSessions = sessionMapper.selectList(sessionQueryWrapper);
+        Map<Long, Session> sessionByUserId = new HashMap<>();
+        if (existingSessions != null) {
+            for (Session s : existingSessions) {
+                if (s != null && s.getUserId() != null) {
+                    sessionByUserId.putIfAbsent(s.getUserId(), s);
+                }
+            }
+        }
 
         List<UserMessageBox> userMessageBoxes = new ArrayList<>();
-        //发件箱
+        // 发件箱：确保发送方会话存在且未删除
+        Long senderSessionId = ensureActiveSessionId(
+                sessionByUserId.get(messageDTO.getSenderUserId()),
+                messageDTO.getSenderUserId(),
+                messageDTO.getReceiverUserId(),
+                messageDTO.getDeliveryMethod());
         UserMessageBox outboxUserMessageBox = UserMessageBox
                 .builder()
                 .id(IdGen.genId())
                 .userId(messageDTO.getSenderUserId())
-                .sessionId(map.get(messageDTO.getSenderUserId()))
+                .sessionId(senderSessionId)
                 .msgId(message.getId())
                 .boxType(MessageBoxType.OUTBOX)
                 .build();
         userMessageBoxes.add(outboxUserMessageBox);
-        //收件箱
+
+        // 收件箱：确保每个接收方会话存在且未删除（解决离线收消息/曾删会话上线看不到的问题）
         List<String> userIds = getUserIdByDeliveryMethod(messageDTO.getReceiverUserId().toString(), messageDTO.getDeliveryMethod());
         for (String userId : userIds) {
             if (userId.equals(messageDTO.getSenderUserId().toString())) {
                 continue;
             }
-            Long sessionId = map.get(Long.valueOf(userId));
+            Long targetUid = Long.valueOf(userId);
+            Long peerId = messageDTO.getDeliveryMethod().equals(DeliveryMethod.SINGLE)
+                    ? messageDTO.getSenderUserId()
+                    : messageDTO.getReceiverUserId();
+            Long receiverSessionId = ensureActiveSessionId(
+                    sessionByUserId.get(targetUid),
+                    targetUid,
+                    peerId,
+                    messageDTO.getDeliveryMethod());
             UserMessageBox inboxUserMessageBox = UserMessageBox
                     .builder()
                     .id(IdGen.genId())
-                    .userId(Long.valueOf(userId))
-                    .sessionId(sessionId)
+                    .userId(targetUid)
+                    .sessionId(receiverSessionId)
                     .msgId(message.getId())
                     .boxType(MessageBoxType.INBOX)
                     .build();
@@ -308,6 +339,46 @@ public class UserSocialServiceImpl implements UserSocialService {
         }
         userMessageBoxService.saveBatch(userMessageBoxes);
         return message.getId();
+    }
+
+    private Long ensureActiveSessionId(Session existing, Long userId, Long receiverUserId, DeliveryMethod deliveryMethod) {
+        if (existing != null) {
+            if (Boolean.TRUE.equals(existing.getIsDeleted())) {
+                UpdateWrapper<Session> revive = new UpdateWrapper<>();
+                revive.eq("id", existing.getId()).set("is_deleted", false);
+                sessionMapper.update(null, revive);
+            }
+            return existing.getId();
+        }
+        Session created = Session.builder()
+                .id(IdGen.genId())
+                .userId(userId)
+                .receiverUserId(receiverUserId)
+                .deliveryMethod(deliveryMethod)
+                .isDeleted(false)
+                .build();
+        try {
+            sessionMapper.insert(created);
+            return created.getId();
+        } catch (DuplicateKeyException e) {
+            try (HintManager hintManager = HintManager.getInstance()) {
+                hintManager.setWriteRouteOnly();
+                QueryWrapper<Session> qw = new QueryWrapper<Session>()
+                        .select("id", "is_deleted")
+                        .eq("user_id", userId)
+                        .eq("receiver_user_id", receiverUserId);
+                Session concurrent = sessionMapper.selectOne(qw);
+                if (concurrent != null) {
+                    if (Boolean.TRUE.equals(concurrent.getIsDeleted())) {
+                        UpdateWrapper<Session> revive = new UpdateWrapper<>();
+                        revive.eq("id", concurrent.getId()).set("is_deleted", false);
+                        sessionMapper.update(null, revive);
+                    }
+                    return concurrent.getId();
+                }
+            }
+            throw e;
+        }
     }
 
     private List<String> getUserIdByDeliveryMethod(String id, DeliveryMethod deliveryMethod) {
@@ -354,6 +425,20 @@ public class UserSocialServiceImpl implements UserSocialService {
     @Override
     public Boolean deleteMessage(String messageId) {
         return userMessageBoxMapper.deleteById(messageId) > 0;
+    }
+
+    @Override
+    public Boolean deleteMessage(String userId, String messageId) {
+        if (userMessageBoxMapper.deleteById(messageId) > 0) {
+            return true;
+        }
+        // 兼容实时收发/增量同步消息传入 message.id（对应 user_message_box.msg_id）的场景
+        if (userId != null && !userId.isBlank() && messageId != null && !messageId.isBlank()) {
+            QueryWrapper<UserMessageBox> wrapper = new QueryWrapper<>();
+            wrapper.eq("user_id", userId).eq("msg_id", messageId);
+            return userMessageBoxMapper.delete(wrapper) > 0;
+        }
+        return false;
     }
 
     @Override

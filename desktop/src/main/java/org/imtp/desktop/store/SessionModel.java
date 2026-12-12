@@ -34,9 +34,15 @@ public class SessionModel {
     private MessageMetadata lastMessageMetadata;
 
     private long localSeq = 0L;
+    private long serverMaxSeq = 0L;
+    private long localLastMsgTime = 0L;
+    private long serverLastMsgTime = 0L;
+    private int localMsgCount = 0;
+    private boolean historyExhausted = false;
     private boolean messageInit = false;
     private boolean hasMore = true;
     private boolean loadingMore = false;
+    private volatile boolean syncingDelta = false;
     private Long prevMsgId = null;
 
     // 记忆每个会话的滚动位置，切换会话再切回时不重置到底部
@@ -50,6 +56,40 @@ public class SessionModel {
         if (seq > this.localSeq) {
             this.localSeq = seq;
         }
+    }
+
+    public void advanceServerMaxSeq(long seq) {
+        if (seq > this.serverMaxSeq) {
+            this.serverMaxSeq = seq;
+        }
+    }
+
+    public void advanceLocalLastMsgTime(long ts) {
+        if (ts > this.localLastMsgTime) {
+            this.localLastMsgTime = ts;
+        }
+    }
+
+    public void advanceServerLastMsgTime(long ts) {
+        if (ts > this.serverLastMsgTime) {
+            this.serverLastMsgTime = ts;
+        }
+    }
+
+    /**
+     * 判断当前会话是否存在需要从服务端拉齐的离线消息（双重水位兜底）：
+     * 1. serverMaxSeq > localSeq（常规严格递增 seq 判定）
+     * 2. serverLastMsgTime > localLastMsgTime（兜底兼容 seq=0 历史数据或时间线差异）
+     * 3. 本地消息数为 0 但服务端存在消息记录
+     */
+    public boolean needsOfflineSync() {
+        if (serverMaxSeq > localSeq) {
+            return true;
+        }
+        if (serverLastMsgTime > 0 && serverLastMsgTime > localLastMsgTime) {
+            return true;
+        }
+        return localMsgCount == 0 && (serverMaxSeq > 0 || serverLastMsgTime > 0);
     }
 
     public String getName() {

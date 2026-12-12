@@ -1,7 +1,11 @@
 package org.imtp.desktop.ui.views;
 
+import javafx.animation.Animation;
+import javafx.animation.Interpolator;
 import javafx.animation.PauseTransition;
+import javafx.animation.RotateTransition;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.ListChangeListener;
 import javafx.collections.transformation.FilteredList;
@@ -11,6 +15,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.Dragboard;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
@@ -20,8 +25,10 @@ import org.imtp.common.enums.DeliveryMethod;
 import org.imtp.desktop.store.ChatStore;
 import org.imtp.desktop.store.MessageItemModel;
 import org.imtp.desktop.store.SessionModel;
+import org.imtp.desktop.ui.ThemeManager;
 import org.imtp.desktop.ui.components.MessageComposer;
 import org.imtp.desktop.ui.components.MessageListCell;
+import org.imtp.desktop.ui.components.OxygenLogo;
 import org.imtp.desktop.ui.components.SmartAvatar;
 import org.imtp.desktop.ui.components.WindowChromeHelper;
 import org.imtp.desktop.util.DateTimeFormatterUtil;
@@ -54,11 +61,11 @@ public class ChatWorkspaceView extends HBox {
     private final SmartAvatar roomAvatar = new SmartAvatar(38, false);
     private final Label roomTitleLabel = new Label();
     private final Label roomTagLabel = new Label();
-    private final Button headerVoiceBtn = new Button();
-    private final Button headerVideoBtn = new Button();
 
     private final ListView<MessageItemModel> messageListView = new ListView<>();
-    private final Button loadMoreTopBtn = new Button("加载更早历史消息");
+    private final HBox topLoadingPill = new HBox(6);
+    private final FontIcon topLoadingIcon = new FontIcon(Feather.LOADER);
+    private final RotateTransition topLoadingSpin = new RotateTransition(Duration.millis(900), topLoadingIcon);
     private final Button scrollBottomBtn = new Button("回到底部");
     private final MessageComposer composer;
 
@@ -68,6 +75,8 @@ public class ChatWorkspaceView extends HBox {
     private boolean restoringScroll = false;
     private int pendingNewCount = 0;
     private long scrollSnapToken = 0;
+    private long lastAutoLoadMs = 0;
+    private ContextMenu activeSessionMenu;
 
     public ChatWorkspaceView(Stage stage, BiConsumer<SessionModel, Boolean> onStartCall) {
         this.stage = stage;
@@ -95,9 +104,19 @@ public class ChatWorkspaceView extends HBox {
         );
 
         VBox sidebar = buildSidebar();
+        sidebar.setMinWidth(250);
+        sidebar.setPrefWidth(336);
+        sidebar.setMaxWidth(460);
+
         buildRightStage();
-        HBox.setHgrow(rightStage, Priority.ALWAYS);
-        getChildren().addAll(sidebar, rightStage);
+        rightStage.setMinWidth(460);
+
+        SplitPane splitPane = new SplitPane(sidebar, rightStage);
+        splitPane.getStyleClass().add("ox-split-pane");
+        SplitPane.setResizableWithParent(sidebar, false);
+        splitPane.setDividerPositions(0.31);
+        HBox.setHgrow(splitPane, Priority.ALWAYS);
+        getChildren().add(splitPane);
 
         wireStoreBindings();
     }
@@ -174,22 +193,14 @@ public class ChatWorkspaceView extends HBox {
     private void buildRightStage() {
         rightStage.getStyleClass().add("ox-chat-stage");
 
-        // 空状态
-        StackPane badge = new StackPane();
-        badge.setMinSize(64, 64);
-        badge.setMaxSize(64, 64);
-        badge.setStyle("-fx-background-color: -ox-accent-soft; -fx-background-radius: 18px;");
-        FontIcon msgIcon = new FontIcon(Feather.MESSAGE_CIRCLE);
-        msgIcon.setIconSize(28);
-        msgIcon.setIconColor(Color.web("#3B82F6"));
-        badge.getChildren().add(msgIcon);
-
+        // 空状态（展示新版 Oxygen 极速纸翼 O 徽章）
+        OxygenLogo brandLogo = new OxygenLogo(62, true);
         Label emptyTitle = new Label("Oxygen");
-        emptyTitle.setStyle("-fx-font-size: 20px; -fx-font-weight: 700; -fx-text-fill: -ox-text-primary;");
+        emptyTitle.getStyleClass().add("ox-empty-title");
         Label emptyDesc = new Label("从左侧选择一个会话，或前往联系人发起新对话");
-        emptyDesc.setStyle("-fx-font-size: 13px; -fx-text-fill: -ox-text-muted;");
+        emptyDesc.getStyleClass().add("ox-empty-desc");
         emptyStage.setAlignment(Pos.CENTER);
-        emptyStage.getChildren().addAll(badge, emptyTitle, emptyDesc);
+        emptyStage.getChildren().addAll(brandLogo, emptyTitle, emptyDesc);
         WindowChromeHelper.makeDraggable(stage, emptyStage);
 
         // 聊天房间顶栏
@@ -198,28 +209,7 @@ public class ChatWorkspaceView extends HBox {
         HBox titleGroup = new HBox(8, roomTitleLabel, roomTagLabel);
         titleGroup.setAlignment(Pos.CENTER_LEFT);
 
-        Region headerSpacer = new Region();
-        HBox.setHgrow(headerSpacer, Priority.ALWAYS);
-
-        headerVoiceBtn.getStyleClass().add("ox-icon-btn");
-        headerVoiceBtn.setGraphic(new FontIcon(Feather.PHONE));
-        headerVoiceBtn.setTooltip(new Tooltip("语音通话"));
-        headerVoiceBtn.setOnAction(e -> {
-            if (boundSession != null && onStartCall != null) {
-                onStartCall.accept(boundSession, false);
-            }
-        });
-
-        headerVideoBtn.getStyleClass().add("ox-icon-btn");
-        headerVideoBtn.setGraphic(new FontIcon(Feather.VIDEO));
-        headerVideoBtn.setTooltip(new Tooltip("视频通话"));
-        headerVideoBtn.setOnAction(e -> {
-            if (boundSession != null && onStartCall != null) {
-                onStartCall.accept(boundSession, true);
-            }
-        });
-
-        HBox roomHeader = new HBox(12, roomAvatar, titleGroup, headerSpacer, headerVoiceBtn, headerVideoBtn);
+        HBox roomHeader = new HBox(12, roomAvatar, titleGroup);
         roomHeader.getStyleClass().add("ox-room-header");
         roomHeader.setAlignment(Pos.CENTER_LEFT);
         WindowChromeHelper.makeDraggable(stage, roomHeader);
@@ -231,24 +221,35 @@ public class ChatWorkspaceView extends HBox {
         messageListView.setCellFactory(lv -> new MessageListCell(
                 lv,
                 composer::setQuote,
-                msg -> {
-                    if (boundSession != null) {
-                        store.deleteMessage(boundSession, msg);
-                    }
-                },
-                (msg, isVideo) -> {
-                    if (boundSession != null && onStartCall != null) {
-                        onStartCall.accept(boundSession, isVideo);
-                    }
-                }
+                this::handleDeleteMessage
         ));
 
-        loadMoreTopBtn.getStyleClass().add("ox-filter-pill");
-        loadMoreTopBtn.setManaged(false);
-        loadMoreTopBtn.setVisible(false);
-        loadMoreTopBtn.setOnAction(e -> triggerLoadMore());
-        StackPane.setAlignment(loadMoreTopBtn, Pos.TOP_CENTER);
-        StackPane.setMargin(loadMoreTopBtn, new Insets(8, 0, 0, 0));
+        topLoadingIcon.setIconSize(13);
+        topLoadingIcon.getStyleClass().add("ox-status-pending-icon");
+        topLoadingSpin.setByAngle(360);
+        topLoadingSpin.setCycleCount(Animation.INDEFINITE);
+        topLoadingSpin.setInterpolator(Interpolator.LINEAR);
+
+        Label topLoadingLabel = new Label("正在加载更早消息...");
+        topLoadingLabel.getStyleClass().add("ox-top-loading-text");
+        topLoadingPill.getStyleClass().add("ox-top-loading-pill");
+        topLoadingPill.setAlignment(Pos.CENTER);
+        topLoadingPill.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        topLoadingPill.getChildren().addAll(topLoadingIcon, topLoadingLabel);
+        topLoadingPill.setManaged(false);
+        topLoadingPill.setVisible(false);
+        StackPane.setAlignment(topLoadingPill, Pos.TOP_CENTER);
+        StackPane.setMargin(topLoadingPill, new Insets(10, 0, 0, 0));
+
+        // 触顶继续向上滚轮时也自动触发分页加载
+        messageListView.addEventFilter(ScrollEvent.SCROLL, e -> {
+            if (e.getDeltaY() > 0 && !restoringScroll) {
+                ScrollBar sb = findVerticalScrollBar();
+                if (sb != null && sb.isVisible() && sb.getValue() <= 0.03) {
+                    maybeAutoLoadMore();
+                }
+            }
+        });
 
         scrollBottomBtn.getStyleClass().add("ox-scroll-bottom-btn");
         scrollBottomBtn.setManaged(false);
@@ -260,7 +261,7 @@ public class ChatWorkspaceView extends HBox {
         StackPane.setAlignment(scrollBottomBtn, Pos.BOTTOM_RIGHT);
         StackPane.setMargin(scrollBottomBtn, new Insets(0, 20, 14, 0));
 
-        StackPane listStack = new StackPane(messageListView, loadMoreTopBtn, scrollBottomBtn);
+        StackPane listStack = new StackPane(messageListView, topLoadingPill, scrollBottomBtn);
 
         // 支持直接拖拽文件到整个聊天消息区域
         listStack.setOnDragOver(e -> {
@@ -321,6 +322,7 @@ public class ChatWorkspaceView extends HBox {
         this.boundSession = session;
         this.pendingNewCount = 0;
         ++scrollSnapToken;
+        hideTopLoadingPill();
 
         composer.clearQuote();
 
@@ -343,11 +345,6 @@ public class ChatWorkspaceView extends HBox {
         roomAvatar.setAvatar(session.getAvatar(), session.getName(), session.getId());
         roomTitleLabel.setText(session.getName());
         roomTagLabel.setText(isGroup ? "群聊" : "私聊");
-
-        headerVoiceBtn.setVisible(!isGroup);
-        headerVoiceBtn.setManaged(!isGroup);
-        headerVideoBtn.setVisible(!isGroup);
-        headerVideoBtn.setManaged(!isGroup);
         composer.setCallButtonsVisible(!isGroup);
 
         boolean shouldRestoreSavedPosition = session.isHasSavedScroll() && !session.isSavedAtBottom();
@@ -420,13 +417,9 @@ public class ChatWorkspaceView extends HBox {
                 }
                 updateScrollBottomBtn();
 
-                boolean nearTop = sb.isVisible() && v <= 0.02;
-                if (nearTop && boundSession != null && boundSession.isHasMore() && !boundSession.isLoadingMore()) {
-                    loadMoreTopBtn.setManaged(true);
-                    loadMoreTopBtn.setVisible(true);
-                } else {
-                    loadMoreTopBtn.setManaged(false);
-                    loadMoreTopBtn.setVisible(false);
+                boolean nearTop = sb.isVisible() && v <= 0.03;
+                if (nearTop) {
+                    maybeAutoLoadMore();
                 }
             });
         });
@@ -509,22 +502,102 @@ public class ChatWorkspaceView extends HBox {
         });
     }
 
+    /**
+     * 删除消息时锁定滚动位置，避免 ListView 移除元素后 VirtualFlow 重新测高导致滚动条乱跳或误触发触顶加载
+     */
+    private void handleDeleteMessage(MessageItemModel msg) {
+        SessionModel targetSession = boundSession;
+        if (targetSession == null || msg == null) {
+            return;
+        }
+        final long token = ++scrollSnapToken;
+        ScrollBar sb = findVerticalScrollBar();
+        boolean wasAtBottom = atBottom || sb == null || !sb.isVisible();
+        double savedVal = (sb != null && sb.isVisible()) ? sb.getValue() : 1.0;
+
+        restoringScroll = true;
+        store.deleteMessage(targetSession, msg);
+
+        Runnable applyAnchor = () -> {
+            if (boundSession != targetSession || token != scrollSnapToken) {
+                return;
+            }
+            messageListView.layout();
+            ScrollBar curSb = findVerticalScrollBar();
+            if (curSb != null && curSb.isVisible()) {
+                double targetVal = wasAtBottom
+                        ? curSb.getMax()
+                        : Math.max(curSb.getMin(), Math.min(curSb.getMax(), savedVal));
+                curSb.setValue(targetVal);
+                atBottom = wasAtBottom || (curSb.getMax() - targetVal) <= 0.03;
+                targetSession.setHasSavedScroll(true);
+                targetSession.setSavedScrollValue(targetVal);
+                targetSession.setSavedAtBottom(atBottom);
+            } else {
+                atBottom = true;
+                targetSession.setSavedAtBottom(true);
+            }
+            updateScrollBottomBtn();
+        };
+
+        Platform.runLater(() -> {
+            applyAnchor.run();
+            Platform.runLater(() -> {
+                applyAnchor.run();
+                if (boundSession == targetSession && token == scrollSnapToken) {
+                    restoringScroll = false;
+                }
+            });
+        });
+    }
+
+    private void maybeAutoLoadMore() {
+        if (restoringScroll || boundSession == null || !boundSession.isHasMore() || boundSession.isLoadingMore()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastAutoLoadMs < 350) {
+            return;
+        }
+        lastAutoLoadMs = now;
+        triggerLoadMore();
+    }
+
     private void triggerLoadMore() {
         if (boundSession == null || boundSession.isLoadingMore() || !boundSession.isHasMore()) {
             return;
         }
-        loadMoreTopBtn.setText("正在加载...");
-        loadMoreTopBtn.setDisable(true);
+        showTopLoadingPill();
         SessionModel target = boundSession;
         store.loadMoreMessages(target, addedCount -> {
-            loadMoreTopBtn.setText("加载更早历史消息");
-            loadMoreTopBtn.setDisable(false);
-            loadMoreTopBtn.setManaged(false);
-            loadMoreTopBtn.setVisible(false);
+            hideTopLoadingPill();
             if (boundSession == target && addedCount > 0) {
+                restoringScroll = true;
                 messageListView.scrollTo(addedCount);
+                Platform.runLater(() -> {
+                    if (boundSession == target) {
+                        messageListView.scrollTo(addedCount);
+                        messageListView.layout();
+                    }
+                    restoringScroll = false;
+                });
             }
         });
+    }
+
+    private void showTopLoadingPill() {
+        topLoadingPill.setManaged(true);
+        topLoadingPill.setVisible(true);
+        if (topLoadingSpin.getStatus() != Animation.Status.RUNNING) {
+            topLoadingSpin.play();
+        }
+    }
+
+    private void hideTopLoadingPill() {
+        topLoadingSpin.stop();
+        topLoadingIcon.setRotate(0);
+        topLoadingPill.setManaged(false);
+        topLoadingPill.setVisible(false);
     }
 
     private void scrollToBottom() {
@@ -571,7 +644,7 @@ public class ChatWorkspaceView extends HBox {
         private final Label unreadBadge = new Label();
         private SessionModel bound;
 
-        private final ChangeListener<String> previewListener = (o, a, b) -> previewLabel.setText(b);
+        private final ChangeListener<String> previewListener = (o, a, b) -> previewLabel.setText(toSingleLine(b));
         private final ChangeListener<Number> timeListener = (o, a, b) -> timeLabel.setText(DateTimeFormatterUtil.formatSessionTime(b.longValue()));
         private final ChangeListener<Number> unreadListener = (o, a, b) -> updateUnread(b.intValue());
 
@@ -579,36 +652,69 @@ public class ChatWorkspaceView extends HBox {
             setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
             card.getStyleClass().add("ox-session-card");
             card.setAlignment(Pos.CENTER_LEFT);
+            card.setMinWidth(0);
+            card.prefWidthProperty().bind(Bindings.max(180.0, sessionListView.widthProperty().subtract(28)));
+            card.maxWidthProperty().bind(Bindings.max(180.0, sessionListView.widthProperty().subtract(28)));
 
             nameLabel.getStyleClass().add("ox-session-name");
+            nameLabel.setMinWidth(0);
             nameLabel.setMaxWidth(Double.MAX_VALUE);
+            nameLabel.setTextOverrun(OverrunStyle.ELLIPSIS);
             HBox.setHgrow(nameLabel, Priority.ALWAYS);
+
             timeLabel.getStyleClass().add("ox-session-time");
-            HBox topRow = new HBox(6, nameLabel, timeLabel);
+            timeLabel.setMinWidth(Region.USE_PREF_SIZE);
+            HBox.setHgrow(timeLabel, Priority.NEVER);
+
+            HBox topRow = new HBox(8, nameLabel, timeLabel);
             topRow.setAlignment(Pos.CENTER_LEFT);
+            topRow.setMinWidth(0);
 
             previewLabel.getStyleClass().add("ox-session-preview");
+            previewLabel.setMinWidth(0);
             previewLabel.setMaxWidth(Double.MAX_VALUE);
+            previewLabel.setTextOverrun(OverrunStyle.ELLIPSIS);
             HBox.setHgrow(previewLabel, Priority.ALWAYS);
-            unreadBadge.getStyleClass().add("ox-badge-pill");
-            HBox bottomRow = new HBox(6, previewLabel, unreadBadge);
-            bottomRow.setAlignment(Pos.CENTER_LEFT);
 
-            VBox body = new VBox(4, topRow, bottomRow);
+            unreadBadge.getStyleClass().add("ox-badge-pill");
+            unreadBadge.setMinWidth(Region.USE_PREF_SIZE);
+            HBox.setHgrow(unreadBadge, Priority.NEVER);
+
+            HBox bottomRow = new HBox(8, previewLabel, unreadBadge);
+            bottomRow.setAlignment(Pos.CENTER_LEFT);
+            bottomRow.setMinWidth(0);
+
+            VBox body = new VBox(5, topRow, bottomRow);
             body.setAlignment(Pos.CENTER_LEFT);
+            body.setMinWidth(0);
             HBox.setHgrow(body, Priority.ALWAYS);
 
             card.getChildren().addAll(avatar, body);
 
-            MenuItem deleteItem = new MenuItem("删除会话");
+            FontIcon deleteIcon = new FontIcon(Feather.TRASH_2);
+            deleteIcon.setIconSize(14);
+            MenuItem deleteItem = new MenuItem("删除会话", deleteIcon);
+            deleteItem.getStyleClass().addAll("ox-menu-item", "ox-menu-item-danger");
             deleteItem.setOnAction(e -> {
                 if (bound != null) {
                     store.deleteSession(bound);
                 }
             });
             ContextMenu menu = new ContextMenu(deleteItem);
+            menu.getStyleClass().add("ox-context-menu");
+            menu.setAutoHide(true);
+            menu.setOnShowing(e -> {
+                if (menu.getScene() != null) {
+                    ThemeManager.attach(menu.getScene());
+                }
+            });
             card.setOnContextMenuRequested(e -> {
                 if (bound != null) {
+                    e.consume();
+                    if (activeSessionMenu != null && activeSessionMenu.isShowing()) {
+                        activeSessionMenu.hide();
+                    }
+                    activeSessionMenu = menu;
                     menu.show(card, e.getScreenX(), e.getScreenY());
                 }
             });
@@ -630,7 +736,7 @@ public class ChatWorkspaceView extends HBox {
             bound = item;
             avatar.setAvatar(item.getAvatar(), item.getName(), item.getId());
             nameLabel.setText(item.getName());
-            previewLabel.setText(item.getLastPreview());
+            previewLabel.setText(toSingleLine(item.getLastPreview()));
             timeLabel.setText(DateTimeFormatterUtil.formatSessionTime(item.getLastMsgTime()));
             updateUnread(item.getUnreadCount());
 
@@ -652,6 +758,13 @@ public class ChatWorkspaceView extends HBox {
             if (show) {
                 unreadBadge.setText(count > 99 ? "99+" : String.valueOf(count));
             }
+        }
+
+        private static String toSingleLine(String text) {
+            if (text == null || text.isEmpty()) {
+                return "";
+            }
+            return text.replaceAll("[\\r\\n]+", " ").trim();
         }
     }
 
