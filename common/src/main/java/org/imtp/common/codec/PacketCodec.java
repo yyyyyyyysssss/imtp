@@ -28,7 +28,7 @@ public final class PacketCodec {
             case MSG_RES -> new MessageStateResponse(body, header);
             case HEARTBEAT_PING -> new HeartbeatPingMessage(body, header);
             case HEARTBEAT_PONG -> new HeartbeatPongMessage(body, header);
-            case SYSTEM_NOTIFY -> throw new CorruptedFrameException("SYSTEM_NOTIFY decoder not yet implemented");
+            case SYSTEM_NOTIFY -> SystemNotifyPacket.decode(body, header);
         };
     }
 }

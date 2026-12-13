@@ -6,6 +6,15 @@
     border-radius: 9px;
     text-align: left;
     user-select: none;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.ox-quote--clickable {
+    cursor: pointer;
+}
+
+.ox-quote--clickable:hover {
+    filter: brightness(0.96);
 }
 
 .ox-quote-bar {
@@ -16,19 +25,29 @@
 
 .ox-quote-thumb {
     position: relative;
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     flex-shrink: 0;
     border-radius: 6px;
     overflow: hidden;
     align-self: center;
-    background-color: rgba(0, 0, 0, 0.12);
+    background-color: #141923;
 
     img {
         width: 100%;
         height: 100%;
         object-fit: cover;
         display: block;
+    }
+}
+
+.ox-quote-thumb--clickable {
+    cursor: zoom-in;
+    transition: transform 0.14s ease, box-shadow 0.14s ease;
+
+    &:hover {
+        transform: scale(1.04);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
     }
 }
 

@@ -13,7 +13,7 @@ public class ClientCmdHandlerHandler extends AbstractMessageModelHandler<Packet>
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, Packet packet) {
         switch (packet.getCommand()) {
-            case CHAT_MESSAGE, MSG_RES, SIGNALING -> publishMessage(packet);
+            case CHAT_MESSAGE, MSG_RES, SIGNALING, SYSTEM_NOTIFY -> publishMessage(packet);
             case HEARTBEAT_PING -> ctx.channel().writeAndFlush(new HeartbeatPongMessage());
             case HEARTBEAT_PONG -> log.debug("Heartbeat pong received");
             default -> log.warn("Unsupported command: {}", packet.getCommand());

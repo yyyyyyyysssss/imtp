@@ -56,6 +56,63 @@
         LIMIT #{limit}
     </select>
 
+    <select id="findSessionMessagesAfterSeq" resultMap="resultMessageInfoMap">
+        SELECT t.*,
+               IFNULL(u.avatar, g.avatar) avatar,
+               IFNULL(u.nickname, g.name) name
+        FROM im_msg t
+        INNER JOIN im_user_msg_box b
+          ON b.user_id = #{userId} AND b.session_id = #{sessionId} AND b.msg_id = t.id
+        LEFT JOIN im_user u ON u.id = t.sender_user_id
+        LEFT JOIN im_group g ON g.id = t.sender_user_id
+        WHERE t.conversation_id = #{conversationId}
+          AND t.seq &gt; #{afterSeq}
+        ORDER BY t.seq ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findSessionMessagesBeforeSeq" resultMap="resultMessageInfoMap">
+        SELECT t.*,
+               IFNULL(u.avatar, g.avatar) avatar,
+               IFNULL(u.nickname, g.name) name
+        FROM im_msg t
+        INNER JOIN im_user_msg_box b
+          ON b.user_id = #{userId} AND b.session_id = #{sessionId} AND b.msg_id = t.id
+        LEFT JOIN im_user u ON u.id = t.sender_user_id
+        LEFT JOIN im_group g ON g.id = t.sender_user_id
+        WHERE t.conversation_id = #{conversationId}
+        <if test="beforeSeq != null and beforeSeq &gt; 0">
+          AND t.seq &lt; #{beforeSeq}
+        </if>
+        ORDER BY t.seq DESC, t.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findSessionMessagesAtOrBeforeSeq" resultMap="resultMessageInfoMap">
+        SELECT t.*,
+               IFNULL(u.avatar, g.avatar) avatar,
+               IFNULL(u.nickname, g.name) name
+        FROM im_msg t
+        INNER JOIN im_user_msg_box b
+          ON b.user_id = #{userId} AND b.session_id = #{sessionId} AND b.msg_id = t.id
+        LEFT JOIN im_user u ON u.id = t.sender_user_id
+        LEFT JOIN im_group g ON g.id = t.sender_user_id
+        WHERE t.conversation_id = #{conversationId}
+          AND t.seq &lt;= #{targetSeq}
+        ORDER BY t.seq DESC, t.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findSeqByBoxOrMsgId" resultType="java.lang.Long">
+        SELECT m.seq
+        FROM im_user_msg_box b
+        INNER JOIN im_msg m ON m.id = b.msg_id
+        WHERE b.user_id = #{userId}
+          AND b.session_id = #{sessionId}
+          AND (b.id = #{idOrMsgId} OR b.msg_id = #{idOrMsgId})
+        LIMIT 1
+    </select>
+
     <select id="findMaxSeqByConversationId" resultType="java.lang.Long">
         SELECT COALESCE(MAX(seq), 0)
         FROM im_msg

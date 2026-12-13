@@ -68,10 +68,23 @@ export const tokenValid = (token, tokenType = 'ACCESS_TOKEN') => {
     }))
 }
 
-// 获取用户会话信息
-export const fetchUserSessions = () => {
+// 获取用户会话信息（支持 (cursorTime, cursorId) 游标分页）
+export const fetchUserSessions = (cursorTime = null, cursorId = null, limit = 50) => {
+    const params = { limit }
+    if (cursorTime !== null && cursorTime !== undefined && cursorId !== null && cursorId !== undefined) {
+        params.cursorTime = cursorTime
+        params.cursorId = cursorId
+    }
+    return apiRequestWrapper(() => httpWrapper.get('/api/social/userSession/{userId}', { params }))
+}
 
-    return apiRequestWrapper(() => httpWrapper.get('/api/social/userSession/{userId}'))
+// 上报会话已读游标（触发多端同步）
+export const markSessionRead = (sessionId, conversationId, readSeq) => {
+    return apiRequestWrapper(() => httpWrapper.post('/api/social/userSession/{userId}/read', {
+        sessionId,
+        conversationId,
+        readSeq
+    }))
 }
 
 // 创建用户会话
@@ -91,17 +104,19 @@ export const deleteUserSessionById = (id) => {
     return apiRequestWrapper(() => httpWrapper.delete('/api/social/userSession/{userId}', { data: deleteUserSessionReq }))
 }
 
-// 分页获取用户会话关联的消息
-export const fetchMessageByUserSessionId = (sessionId, prevMsgId = null, pageNum = 1, pageSize = 10) => {
-
-    return apiRequestWrapper(() => httpWrapper.get('/api/social/userMessage/{userId}', {
-        params: {
-            sessionId: sessionId,
-            prevMsgId: prevMsgId,
-            pageNum: pageNum,
-            pageSize: pageSize
-        }
-    }))
+// 分页获取用户会话关联的消息（优先 beforeSeq 游标，兼容 prevMsgId）
+export const fetchMessageByUserSessionId = (sessionId, prevMsgId = null, pageNum = 1, pageSize = 10, beforeSeq = null) => {
+    const params = {
+        sessionId: sessionId,
+        pageNum: pageNum,
+        pageSize: pageSize
+    }
+    if (beforeSeq && Number(beforeSeq) > 0) {
+        params.beforeSeq = Number(beforeSeq)
+    } else if (prevMsgId) {
+        params.prevMsgId = prevMsgId
+    }
+    return apiRequestWrapper(() => httpWrapper.get('/api/social/userMessage/{userId}', { params }))
 }
 
 export const deleteUserMessageById = (messageId) => {
@@ -121,6 +136,29 @@ export const syncMessages = (conversationId, afterSeq = 0, limit = 100) => {
             limit: limit
         }
     }))
+}
+
+// 多会话批量增量同步
+export const batchSyncMessages = (items = []) => {
+    return apiRequestWrapper(() => httpWrapper.post('/api/social/userMessage/{userId}/sync/batch', { items }))
+}
+
+// 按目标 seq/msgId 拉取前后上下文窗口（跨页直跳）
+export const fetchMessagesAround = (
+    sessionId,
+    targetSeq = null,
+    targetMsgId = null,
+    before = 15,
+    after = 15
+) => {
+    const params = { sessionId, before, after }
+    if (targetSeq && Number(targetSeq) > 0) {
+        params.targetSeq = Number(targetSeq)
+    }
+    if (targetMsgId) {
+        params.targetMsgId = targetMsgId
+    }
+    return apiRequestWrapper(() => httpWrapper.get('/api/social/userMessage/{userId}/around', { params }))
 }
 
 // 获取用户好友

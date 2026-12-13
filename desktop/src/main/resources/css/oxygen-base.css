@@ -383,6 +383,14 @@
     -fx-background-color: transparent !important;
 }
 
+/* ContextMenu 外层 CSSBridge 透明化：避免与内层 ContextMenuContent 双重套壳导致圆角边角空隙 */
+.root.ox-popup-root {
+    -fx-background-color: transparent !important;
+    -fx-border-width: 0 !important;
+    -fx-padding: 0 !important;
+    -fx-effect: null !important;
+}
+
 /* ==================== 侧边列表栏与可拉伸 SplitPane ==================== */
 
 .ox-split-pane {
@@ -694,7 +702,7 @@
     -fx-font-size: 14px;
 }
 
-/* 内嵌引用条 */
+/* 内嵌引用条与跳转高亮 */
 .ox-quote-box {
     -fx-background-color: -ox-quote-bg;
     -fx-background-radius: 8px;
@@ -703,12 +711,37 @@
     -fx-border-width: 0 0 0 3px;
 }
 
+.ox-quote-box:hover {
+    -fx-background-color: -ox-bg-surface-hover;
+}
+
 .ox-quote-box-self {
     -fx-background-color: rgba(255, 255, 255, 0.16);
     -fx-background-radius: 8px;
     -fx-padding: 6px 10px;
     -fx-border-color: transparent transparent transparent rgba(255, 255, 255, 0.75);
     -fx-border-width: 0 0 0 3px;
+}
+
+.ox-quote-box-self:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.24);
+}
+
+.ox-quote-standalone {
+    -fx-background-color: -ox-bg-surface;
+    -fx-background-radius: 9px;
+    -fx-border-color: -ox-border -ox-border -ox-border -ox-accent;
+    -fx-border-width: 1px 1px 1px 3px;
+    -fx-border-radius: 9px;
+    -fx-padding: 6px 10px;
+}
+
+.ox-quote-standalone:hover {
+    -fx-background-color: -ox-bg-surface-hover;
+}
+
+.ox-msg-highlighted {
+    -fx-effect: dropshadow(gaussian, -ox-accent, 18, 0.35, 0, 0);
 }
 
 .ox-quote-author {
@@ -933,23 +966,43 @@
     -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.34), 20, 0, 0, 5);
 }
 
-.ox-composer-textarea,
-.ox-composer-textarea:focused {
+.ox-composer-textarea {
     -fx-background-color: transparent;
     -fx-background-insets: 0;
     -fx-border-width: 0;
+    -fx-padding: 0;
     -fx-text-fill: -ox-text-primary;
     -fx-prompt-text-fill: -ox-text-muted;
     -fx-font-size: 14px;
     -fx-focus-color: transparent;
     -fx-faint-focus-color: transparent;
+    -fx-cursor: text;
+}
+
+.ox-composer-textarea:focused {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+    -fx-text-fill: -ox-text-primary;
+    -fx-prompt-text-fill: transparent;
+    -fx-display-caret: true;
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
+    -fx-cursor: text;
 }
 
 .ox-composer-textarea > .scroll-pane,
-.ox-composer-textarea > .scroll-pane > .viewport,
+.ox-composer-textarea > .scroll-pane > .viewport {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+    -fx-cursor: text;
+}
+
 .ox-composer-textarea .content {
     -fx-background-color: transparent;
-    -fx-padding: 4px 2px;
+    -fx-padding: 4px 6px;
+    -fx-cursor: text;
 }
 
 .ox-attachment-chip {
@@ -1664,17 +1717,14 @@
     -fx-padding: 0;
 }
 
-/* ==================== 右键菜单（Oxygen 双主题浮层） ==================== */
+/* ==================== 右键菜单（Oxygen 双主题浮层，双层背景无圆角空隙） ==================== */
 
 .context-menu,
 .ox-context-menu {
-    -fx-background-color: -ox-bg-surface;
-    -fx-background-insets: 0;
-    -fx-background-radius: 12px;
-    -fx-border-color: -ox-border-strong;
-    -fx-border-width: 1px;
-    -fx-border-insets: 0;
-    -fx-border-radius: 12px;
+    -fx-background-color: -ox-border-strong, -ox-bg-surface;
+    -fx-background-insets: 0, 1px;
+    -fx-background-radius: 12px, 11px;
+    -fx-border-width: 0;
     -fx-padding: 6px;
     -fx-min-width: 146px;
     -fx-effect: dropshadow(gaussian, rgba(15, 23, 42, 0.16), 18, 0, 0, 6);

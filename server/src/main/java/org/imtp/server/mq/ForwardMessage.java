@@ -49,6 +49,7 @@ public class ForwardMessage implements Serializable {
         return switch (cmd) {
             case CHAT_MESSAGE -> JsonUtil.parseObject(payloadJson, ChatMessagePacket.class);
             case SIGNALING -> JsonUtil.parseObject(payloadJson, SignalingPacket.class);
+            case SYSTEM_NOTIFY -> JsonUtil.parseObject(payloadJson, SystemNotifyPacket.class);
             case MSG_RES -> JsonUtil.parseObject(payloadJson, MessageStateResponse.class);
             case AUTHORIZATION_RES -> JsonUtil.parseObject(payloadJson, AuthenticationResponse.class);
             case HEARTBEAT_PING -> new HeartbeatPingMessage();

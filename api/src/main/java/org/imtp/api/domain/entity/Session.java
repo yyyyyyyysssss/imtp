@@ -36,4 +36,13 @@ public class Session {
     @TableField("is_deleted")
     private Boolean isDeleted;
 
+    @TableField("read_seq")
+    private Long readSeq;
+
+    @TableField("last_msg_id")
+    private Long lastMsgId;
+
+    @TableField("last_msg_time")
+    private Long lastMsgTime;
+
 }

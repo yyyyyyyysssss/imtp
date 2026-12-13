@@ -9,23 +9,99 @@
         <result property="userId" column="user_id"/>
         <result property="receiverUserId" column="receiver_user_id"/>
         <result property="deliveryMethod" column="delivery_method"/>
+        <result property="readSeq" column="read_seq"/>
         <result property="lastMsgType" typeHandler="org.imtp.api.mapper.MessageTypeHandler" column="last_msg_type"/>
         <result property="lastMsgContent" column="last_msg_content"/>
-        <result property="lastMsgTime" typeHandler="org.imtp.api.mapper.DateToLongTypeHandler" column="last_msg_time"/>
+        <result property="lastMsgTime" column="last_msg_time"/>
         <result property="lastSendMsgUserId" column="last_send_msg_user_id"/>
+        <result property="lastUserName" column="last_user_name"/>
+        <result property="lastMessageMetadata" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler" column="last_msg_metadata"/>
     </resultMap>
 
-    <select id="findSessionByUserId" parameterType="java.util.List" resultMap="resultUserSessionInfoMap">
+    <select id="findSessionByUserId" resultMap="resultUserSessionInfoMap">
         SELECT
-            t.*,
-            case when t.delivery_method = 'SINGLE' then  IFNULL( f.note,u.nickname ) else g.NAME end  AS name,
-            IFNULL( u.avatar, g.avatar ) avatar
-        FROM
-            im_session t
-                LEFT JOIN im_user u ON u.id = t.receiver_user_id
-                LEFT JOIN im_user_friend f on f.friend_id = t.receiver_user_id and f.user_id = #{userId}
-                LEFT JOIN im_group g ON g.id = t.receiver_user_id
-        WHERE t.user_id = #{userId} and t.is_deleted = 0 order by t.id desc
+            t.id,
+            t.user_id,
+            t.receiver_user_id,
+            t.delivery_method,
+            COALESCE(t.read_seq, 0) AS read_seq,
+            COALESCE(t.last_msg_time, 0) AS last_msg_time,
+            m.type AS last_msg_type,
+            m.content AS last_msg_content,
+            m.content_metadata AS last_msg_metadata,
+            m.sender_user_id AS last_send_msg_user_id,
+            mu.nickname AS last_user_name,
+            CASE WHEN t.delivery_method = 'SINGLE' THEN IFNULL(f.note, u.nickname) ELSE g.name END AS name,
+            IFNULL(u.avatar, g.avatar) AS avatar
+        FROM im_session t
+        LEFT JOIN im_user u ON u.id = t.receiver_user_id
+        LEFT JOIN im_user_friend f ON f.friend_id = t.receiver_user_id AND f.user_id = #{userId}
+        LEFT JOIN im_group g ON g.id = t.receiver_user_id
+        LEFT JOIN im_msg m ON m.id = t.last_msg_id
+        LEFT JOIN im_user mu ON mu.id = m.sender_user_id
+        WHERE t.user_id = #{userId}
+          AND t.is_deleted = 0
+        ORDER BY t.last_msg_time DESC, t.id DESC
     </select>
+
+    <select id="findSessionPageByUserId" resultMap="resultUserSessionInfoMap">
+        SELECT
+            t.id,
+            t.user_id,
+            t.receiver_user_id,
+            t.delivery_method,
+            COALESCE(t.read_seq, 0) AS read_seq,
+            COALESCE(t.last_msg_time, 0) AS last_msg_time,
+            m.type AS last_msg_type,
+            m.content AS last_msg_content,
+            m.content_metadata AS last_msg_metadata,
+            m.sender_user_id AS last_send_msg_user_id,
+            mu.nickname AS last_user_name,
+            CASE WHEN t.delivery_method = 'SINGLE' THEN IFNULL(f.note, u.nickname) ELSE g.name END AS name,
+            IFNULL(u.avatar, g.avatar) AS avatar
+        FROM im_session t
+        LEFT JOIN im_user u ON u.id = t.receiver_user_id
+        LEFT JOIN im_user_friend f ON f.friend_id = t.receiver_user_id AND f.user_id = #{userId}
+        LEFT JOIN im_group g ON g.id = t.receiver_user_id
+        LEFT JOIN im_msg m ON m.id = t.last_msg_id
+        LEFT JOIN im_user mu ON mu.id = m.sender_user_id
+        WHERE t.user_id = #{userId}
+          AND t.is_deleted = 0
+        <if test="cursorTime != null and cursorId != null">
+          AND (
+              t.last_msg_time &lt; #{cursorTime}
+              OR (t.last_msg_time = #{cursorTime} AND t.id &lt; #{cursorId})
+          )
+        </if>
+        ORDER BY t.last_msg_time DESC, t.id DESC
+        <if test="limit != null and limit &gt; 0">
+            LIMIT #{limit}
+        </if>
+    </select>
+
+    <update id="advanceReadSeq">
+        UPDATE im_session
+        SET read_seq = GREATEST(COALESCE(read_seq, 0), #{readSeq})
+        WHERE id = #{sessionId}
+          AND user_id = #{userId}
+    </update>
+
+    <update id="touchSessionOnMessage">
+        UPDATE im_session
+        SET is_deleted = 0,
+            last_msg_id = #{lastMsgId},
+            last_msg_time = GREATEST(COALESCE(last_msg_time, 0), #{lastMsgTime})
+            <if test="advanceReadSeq != null and advanceReadSeq &gt; 0">
+                , read_seq = GREATEST(COALESCE(read_seq, 0), #{advanceReadSeq})
+            </if>
+        WHERE id = #{sessionId}
+    </update>
+
+    <update id="refreshSessionLastMessage">
+        UPDATE im_session
+        SET last_msg_id = #{lastMsgId},
+            last_msg_time = #{lastMsgTime}
+        WHERE id = #{sessionId}
+    </update>
 
 </mapper>

@@ -95,8 +95,14 @@ class IMTPCodecTest {
         MessageStateResponse ack = new MessageStateResponse(MessageState.DELIVERED, 20L, 12345L, 990011L, 7L);
         HeartbeatPingMessage ping = new HeartbeatPingMessage();
         HeartbeatPongMessage pong = new HeartbeatPongMessage();
+        SystemNotifyPacket notify = new SystemNotifyPacket(
+                SystemNotifyType.SESSION_READ,
+                "{\"sessionId\":1001,\"conversationId\":\"S:10_20\",\"readSeq\":42}",
+                10L,
+                10L
+        );
 
-        Packet[] packets = {sig, sigEmpty, authReq, authRes, ack, ping, pong};
+        Packet[] packets = {sig, sigEmpty, authReq, authRes, ack, ping, pong, notify};
         ByteBuf combined = Unpooled.buffer();
         for (Packet p : packets) {
             assertTrue(ch.writeOutbound(p));
@@ -131,6 +137,10 @@ class IMTPCodecTest {
 
         assertInstanceOf(HeartbeatPingMessage.class, ch.readInbound());
         assertInstanceOf(HeartbeatPongMessage.class, ch.readInbound());
+        SystemNotifyPacket inNotify = ch.readInbound();
+        assertEquals(Command.SYSTEM_NOTIFY, inNotify.getCommand());
+        assertEquals(SystemNotifyType.SESSION_READ, inNotify.getNotifyType());
+        assertTrue(inNotify.getContent().contains("\"readSeq\":42"));
         assertNull(ch.readInbound());
         ch.finishAndReleaseAll();
     }

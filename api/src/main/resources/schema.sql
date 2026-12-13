@@ -144,9 +144,14 @@ CREATE TABLE `im_session`  (
                                `user_id` bigint NULL DEFAULT NULL COMMENT '用户id',
                                `receiver_user_id` bigint NULL DEFAULT NULL COMMENT '接收人id',
                                `delivery_method` varchar(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '投递方式',
+                               `is_deleted` tinyint(1) NOT NULL DEFAULT 0 COMMENT '逻辑删除 0-正常 1-已删',
+                               `read_seq` bigint NOT NULL DEFAULT 0 COMMENT '用户当前已读最大seq',
+                               `last_msg_id` bigint NULL DEFAULT NULL COMMENT '最新一条消息id(im_msg.id)',
+                               `last_msg_time` bigint NOT NULL DEFAULT 0 COMMENT '最新消息毫秒时间戳(用于游标分页排序)',
                                PRIMARY KEY (`id`) USING BTREE,
                                UNIQUE INDEX `unique_idx`(`user_id` ASC, `receiver_user_id` ASC) USING BTREE,
-                               INDEX `user_id_idx`(`user_id` ASC) USING BTREE
+                               INDEX `user_id_idx`(`user_id` ASC) USING BTREE,
+                               INDEX `idx_user_del_time_id`(`user_id` ASC, `is_deleted` ASC, `last_msg_time` DESC, `id` DESC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
@@ -197,7 +202,8 @@ CREATE TABLE `im_user_msg_box`  (
                                     `box_type` varchar(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT 'OUTBOX 发件箱 INBOX 收件箱',
                                     `time` datetime NULL DEFAULT NULL COMMENT '消息时间',
                                     PRIMARY KEY (`id`) USING BTREE,
-                                    INDEX `user_session_idx`(`user_id` ASC, `session_id` ASC) USING BTREE
+                                    INDEX `user_session_idx`(`user_id` ASC, `session_id` ASC) USING BTREE,
+                                    INDEX `idx_user_session_msg`(`user_id` ASC, `session_id` ASC, `msg_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------

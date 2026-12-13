@@ -41,8 +41,13 @@ export const chatSlice = createSlice({
         loadSession: (state, action) => {
             const { payload } = action;
             const sessions = payload.entities?.sessions || {};
+            let totalUnread = 0;
             Object.values(sessions).forEach((s) => {
                 s.localSeq = Number(s.localSeq ?? s.maxSeq ?? 0);
+                s.maxSeq = Number(s.maxSeq ?? 0);
+                s.readSeq = Number(s.readSeq ?? 0);
+                s.unreadMessageCount = Number(s.unreadMessageCount ?? 0);
+                totalUnread += s.unreadMessageCount;
                 s.firstItemIndex = s.firstItemIndex ?? DEFAULT_FIRST_ITEM_INDEX;
                 s.hasMore = s.hasMore !== undefined ? s.hasMore : true;
             });
@@ -53,9 +58,117 @@ export const chatSlice = createSlice({
             const sortedResult = [...(payload.result || [])].sort((idA, idB) => {
                 const timeA = Number(sessions[idA]?.lastMsgTime || 0);
                 const timeB = Number(sessions[idB]?.lastMsgTime || 0);
-                return timeB - timeA;
+                if (timeB !== timeA) return timeB - timeA;
+                return String(idB).localeCompare(String(idA));
             });
             state.result = sortedResult;
+            state.unreadCount = totalUnread;
+        },
+        appendSessions: (state, action) => {
+            const { sessions: list = [] } = action.payload;
+            if (!list.length) {
+                return;
+            }
+            const idSet = new Set(state.result.map(String));
+            for (const s of list) {
+                const sid = s.id;
+                const existing = state.entities.sessions[sid];
+                if (existing) {
+                    const srvMaxSeq = Number(s.maxSeq || 0);
+                    const srvReadSeq = Number(s.readSeq || 0);
+                    existing.maxSeq = Math.max(Number(existing.maxSeq || 0), srvMaxSeq);
+                    existing.readSeq = Math.max(Number(existing.readSeq || 0), srvReadSeq);
+                    if (Number(s.lastMsgTime || 0) >= Number(existing.lastMsgTime || 0)) {
+                        existing.lastMsgType = s.lastMsgType;
+                        existing.lastMsgContent = s.lastMsgContent;
+                        existing.lastMsgTime = s.lastMsgTime;
+                        existing.lastUserName = s.lastUserName;
+                    }
+                    if (String(sid) === String(state.selectedSessionId)) {
+                        existing.unreadMessageCount = 0;
+                    } else {
+                        const high = Math.max(Number(existing.localSeq || 0), Number(existing.maxSeq || 0));
+                        existing.unreadMessageCount = Math.max(0, high - Number(existing.readSeq || 0));
+                    }
+                } else {
+                    state.entities.sessions[sid] = {
+                        ...s,
+                        localSeq: Number(s.localSeq ?? s.maxSeq ?? 0),
+                        maxSeq: Number(s.maxSeq ?? 0),
+                        readSeq: Number(s.readSeq ?? 0),
+                        unreadMessageCount: Number(s.unreadMessageCount ?? 0),
+                        firstItemIndex: DEFAULT_FIRST_ITEM_INDEX,
+                        hasMore: true
+                    };
+                    if (!idSet.has(String(sid))) {
+                        state.result.push(sid);
+                        idSet.add(String(sid));
+                    }
+                }
+            }
+            state.result.sort((idA, idB) => {
+                const timeA = Number(state.entities.sessions[idA]?.lastMsgTime || 0);
+                const timeB = Number(state.entities.sessions[idB]?.lastMsgTime || 0);
+                if (timeB !== timeA) return timeB - timeA;
+                return String(idB).localeCompare(String(idA));
+            });
+            state.unreadCount = Object.values(state.entities.sessions).reduce(
+                (acc, s) => acc + Number(s?.unreadMessageCount || 0),
+                0
+            );
+        },
+        syncSessionRead: (state, action) => {
+            const { sessionId, conversationId, readSeq } = action.payload;
+            let session = sessionId ? state.entities.sessions[sessionId] : null;
+            if (!session && conversationId) {
+                session = Object.values(state.entities.sessions).find((s) => s.conversationId === conversationId);
+            }
+            if (!session) {
+                return;
+            }
+            const nextReadSeq = Math.max(Number(session.readSeq || 0), Number(readSeq || 0));
+            session.readSeq = nextReadSeq;
+            const highSeq = Math.max(Number(session.localSeq || 0), Number(session.maxSeq || 0));
+            session.unreadMessageCount = Math.max(0, highSeq - nextReadSeq);
+            state.unreadCount = Object.values(state.entities.sessions).reduce(
+                (acc, s) => acc + Number(s?.unreadMessageCount || 0),
+                0
+            );
+        },
+        resetSessionMessages: (state, action) => {
+            const { sessionId, messages = [], hasMore = true } = action.payload;
+            const session = state.entities.sessions[sessionId];
+            if (!session) {
+                return;
+            }
+            state.entities.messages = state.entities.messages || {};
+            const oldestMessage = messages[messages.length - 1];
+            const newestMessage = messages[0];
+            const chronological = [...messages].reverse();
+            const nextIds = [];
+            for (const msg of chronological) {
+                const msgSeq = Number(msg.seq || 0);
+                if (msgSeq > Number(session.localSeq || 0)) {
+                    session.localSeq = msgSeq;
+                }
+                state.entities.messages[msg.id] = { ...msg, seq: msgSeq };
+                nextIds.push(msg.id);
+            }
+            session.messages = nextIds;
+            session.firstItemIndex = DEFAULT_FIRST_ITEM_INDEX;
+            if (oldestMessage) {
+                session.prevMsgId = oldestMessage.id;
+                session.oldestSeq = Number(oldestMessage.seq || 0);
+            }
+            if (newestMessage) {
+                session.newestSeq = Number(newestMessage.seq || 0);
+                session.lastMsgType = newestMessage.type;
+                session.lastMsgContent = newestMessage.content;
+                session.lastMsgTime = newestMessage.timestamp;
+                session.lastUserName = newestMessage.name;
+            }
+            session.hasMore = Boolean(hasMore);
+            session.messageInit = true;
         },
         addSession: (state, action) => {
             const { session } = action.payload;
@@ -85,6 +198,10 @@ export const chatSlice = createSlice({
                 return;
             }
             state.selectedHeadName = session.name;
+            const highSeq = Math.max(Number(session.localSeq || 0), Number(session.maxSeq || 0));
+            if (highSeq > Number(session.readSeq || 0)) {
+                session.readSeq = highSeq;
+            }
             const unreadMessageCount = session.unreadMessageCount || 0;
             if (unreadMessageCount === 0) {
                 return;
@@ -158,6 +275,7 @@ export const chatSlice = createSlice({
 
             if (oldestMessage) {
                 session.prevMsgId = oldestMessage.id;
+                session.oldestSeq = Number(oldestMessage.seq || 0);
             }
 
             if (hasMore !== undefined) {
@@ -201,10 +319,16 @@ export const chatSlice = createSlice({
                 state.entities.messages[incomingMsg.id] = { ...incomingMsg, seq: msgSeq };
             }
 
-            // 推进会话 localSeq（强制数值比较，避免 Long 转 String 引发字典序错乱）
+            // 推进会话 localSeq / maxSeq（强制数值比较，避免 Long 转 String 引发字典序错乱）
             const curSeq = Number(session.localSeq || 0);
             if (msgSeq > curSeq) {
                 session.localSeq = msgSeq;
+            }
+            if (msgSeq > Number(session.maxSeq || 0)) {
+                session.maxSeq = msgSeq;
+            }
+            if (incomingMsg.self || sessionId === state.selectedSessionId) {
+                session.readSeq = Math.max(Number(session.readSeq || 0), msgSeq);
             }
 
             // 更新会话最新消息
@@ -362,6 +486,9 @@ export const {
     switchPanel,
     setUserInfo,
     loadSession,
+    appendSessions,
+    syncSessionRead,
+    resetSessionMessages,
     addSession,
     selectSession,
     removeSession,

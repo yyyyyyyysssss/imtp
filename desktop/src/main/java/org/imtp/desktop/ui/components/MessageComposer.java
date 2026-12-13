@@ -52,6 +52,9 @@ public class MessageComposer extends VBox {
 
     private final VBox card = new VBox(8);
     private final HBox quoteBar = new HBox(8);
+    private final StackPane quoteThumbPane = new StackPane();
+    private final ImageView quoteThumbView = new ImageView();
+    private final StackPane quoteThumbPlayBadge = new StackPane();
     private final Label quoteLabel = new Label();
     private final FlowPane attachmentTray = new FlowPane(8, 8);
     private final TextArea inputArea = new TextArea();
@@ -99,6 +102,8 @@ public class MessageComposer extends VBox {
             return;
         }
         MessageQuote q = new MessageQuote();
+        q.setId(target.getId());
+        q.setSeq(target.getSeq() > 0 ? target.getSeq() : null);
         q.setType(target.getType() != null ? target.getType() : MessageType.TEXT);
         q.setName(target.getName());
         q.setContent(target.getContent());
@@ -106,17 +111,72 @@ public class MessageComposer extends VBox {
         q.setContentMetadata(target.getMetadata());
         this.activeQuote = q;
 
-        String preview = q.getType() == MessageType.TEXT && q.getContent() != null
-                ? q.getContent()
-                : "[" + q.getType().name() + "]";
+        String preview = formatQuotePreview(q);
         quoteLabel.setText("回复 " + (q.getName() != null ? q.getName() : "消息") + "：" + preview);
+        updateQuoteThumb(q, target.getLocalThumbnail());
         quoteBar.setManaged(true);
         quoteBar.setVisible(true);
         inputArea.requestFocus();
     }
 
+    private String formatQuotePreview(MessageQuote q) {
+        if (q.getType() == null || q.getType() == MessageType.TEXT) {
+            return q.getContent() != null ? q.getContent() : "";
+        }
+        return switch (q.getType()) {
+            case IMAGE -> "[图片]";
+            case VIDEO -> "[视频]" + (q.getContentMetadata() != null && q.getContentMetadata().getDurationDesc() != null
+                    ? " " + q.getContentMetadata().getDurationDesc() : "");
+            case VOICE -> "[语音]";
+            case FILE -> "[文件] " + (q.getContentMetadata() != null && q.getContentMetadata().getName() != null
+                    ? q.getContentMetadata().getName() : "");
+            case VOICE_CALL -> "[语音通话]";
+            case VIDEO_CALL -> "[视频通话]";
+            default -> "[消息]";
+        };
+    }
+
+    private void updateQuoteThumb(MessageQuote q, Image localVideoThumb) {
+        boolean isImg = q.getType() == MessageType.IMAGE && q.getContent() != null && !q.getContent().isBlank();
+        boolean isVid = q.getType() == MessageType.VIDEO;
+        if (!isImg && !isVid) {
+            quoteThumbPane.setManaged(false);
+            quoteThumbPane.setVisible(false);
+            quoteThumbView.setImage(null);
+            return;
+        }
+        quoteThumbPane.setManaged(true);
+        quoteThumbPane.setVisible(true);
+        quoteThumbPlayBadge.setVisible(isVid);
+        String url = isImg
+                ? q.getContent()
+                : (q.getContentMetadata() != null ? q.getContentMetadata().getThumbnailUrl() : null);
+        if (isVid && localVideoThumb != null && (url == null || url.isBlank())) {
+            quoteThumbView.setImage(localVideoThumb);
+            return;
+        }
+        if (url != null && !url.isBlank()) {
+            Image cached = org.imtp.desktop.media.MediaCache.getCached(url, false, 32, 32);
+            if (cached != null) {
+                quoteThumbView.setImage(cached);
+            } else {
+                quoteThumbView.setImage(null);
+                org.imtp.desktop.media.MediaCache.load(url, false, 32, 32, img -> {
+                    if (activeQuote == q) {
+                        quoteThumbView.setImage(img);
+                    }
+                }, null);
+            }
+        } else {
+            quoteThumbView.setImage(null);
+        }
+    }
+
     public void clearQuote() {
         this.activeQuote = null;
+        quoteThumbView.setImage(null);
+        quoteThumbPane.setManaged(false);
+        quoteThumbPane.setVisible(false);
         quoteBar.setManaged(false);
         quoteBar.setVisible(false);
     }
@@ -139,6 +199,31 @@ public class MessageComposer extends VBox {
     private void buildQuoteBar() {
         quoteBar.getStyleClass().add("ox-quote-box");
         quoteBar.setAlignment(Pos.CENTER_LEFT);
+
+        quoteThumbView.setFitWidth(30);
+        quoteThumbView.setFitHeight(30);
+        quoteThumbView.setPreserveRatio(false);
+        quoteThumbView.setSmooth(true);
+        javafx.scene.shape.Rectangle thumbClip = new javafx.scene.shape.Rectangle(30, 30);
+        thumbClip.setArcWidth(8);
+        thumbClip.setArcHeight(8);
+        quoteThumbView.setClip(thumbClip);
+
+        FontIcon playIcon = new FontIcon(Feather.PLAY);
+        playIcon.setIconSize(11);
+        playIcon.setIconColor(javafx.scene.paint.Color.WHITE);
+        quoteThumbPlayBadge.getChildren().add(playIcon);
+        quoteThumbPlayBadge.setStyle("-fx-background-color: rgba(15, 23, 42, 0.45); -fx-background-radius: 4px;");
+        quoteThumbPlayBadge.setVisible(false);
+
+        quoteThumbPane.setMinSize(30, 30);
+        quoteThumbPane.setPrefSize(30, 30);
+        quoteThumbPane.setMaxSize(30, 30);
+        quoteThumbPane.setStyle("-fx-background-color: #141923; -fx-background-radius: 4px;");
+        quoteThumbPane.getChildren().addAll(quoteThumbView, quoteThumbPlayBadge);
+        quoteThumbPane.setManaged(false);
+        quoteThumbPane.setVisible(false);
+
         quoteLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: -ox-text-secondary;");
         quoteLabel.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(quoteLabel, Priority.ALWAYS);
@@ -150,7 +235,7 @@ public class MessageComposer extends VBox {
         closeBtn.setPrefSize(22, 22);
         closeBtn.setOnAction(e -> clearQuote());
 
-        quoteBar.getChildren().addAll(quoteLabel, closeBtn);
+        quoteBar.getChildren().addAll(quoteThumbPane, quoteLabel, closeBtn);
         quoteBar.setManaged(false);
         quoteBar.setVisible(false);
         card.getChildren().add(quoteBar);
@@ -244,11 +329,26 @@ public class MessageComposer extends VBox {
         inputArea.setMinHeight(46);
         inputArea.setMaxHeight(120);
 
-        // 根据行数自动平滑调整输入框高度，并同步聚焦外框高亮
+        // 根据行数自动平滑调整输入框高度，并同步聚焦外框高亮与光标闪烁
         inputArea.focusedProperty().addListener((obs, wasFocused, isFocused) -> {
             card.getStyleClass().remove("is-focused");
             if (isFocused) {
                 card.getStyleClass().add("is-focused");
+                ensureCaretVisible();
+            }
+        });
+        inputArea.addEventHandler(MouseEvent.MOUSE_PRESSED, e -> {
+            if (!inputArea.isFocused()) {
+                inputArea.requestFocus();
+            }
+            ensureCaretVisible();
+        });
+        // 点击输入卡片空白区域也自动聚焦到输入框并显示光标
+        card.addEventHandler(MouseEvent.MOUSE_PRESSED, e -> {
+            if (e.getTarget() == card) {
+                inputArea.requestFocus();
+                inputArea.positionCaret(inputArea.getLength());
+                ensureCaretVisible();
             }
         });
         inputArea.textProperty().addListener((obs, oldText, newText) -> {
@@ -423,6 +523,22 @@ public class MessageComposer extends VBox {
         if (bounds != null) {
             emojiPopup.show(anchor, bounds.getMinX(), bounds.getMinY() - 285);
         }
+    }
+
+    private void ensureCaretVisible() {
+        if (inputArea.getSkin() instanceof javafx.scene.control.skin.TextInputControlSkin<?> skin) {
+            skin.setCaretAnimating(true);
+        }
+        javafx.application.Platform.runLater(() -> {
+            if (inputArea.isFocused()) {
+                if (inputArea.getLength() == 0) {
+                    inputArea.positionCaret(0);
+                }
+                if (inputArea.getSkin() instanceof javafx.scene.control.skin.TextInputControlSkin<?> skin) {
+                    skin.setCaretAnimating(true);
+                }
+            }
+        });
     }
 
     private Button toolIconBtn(Feather icon, String tip) {

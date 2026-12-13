@@ -13,4 +13,26 @@ public interface SessionMapper extends BaseMapper<Session> {
 
     List<UserSessionInfo> findSessionByUserId(@Param("userId") String userId);
 
+    List<UserSessionInfo> findSessionPageByUserId(
+            @Param("userId") String userId,
+            @Param("cursorTime") Long cursorTime,
+            @Param("cursorId") Long cursorId,
+            @Param("limit") Integer limit);
+
+    int advanceReadSeq(
+            @Param("userId") Long userId,
+            @Param("sessionId") Long sessionId,
+            @Param("readSeq") Long readSeq);
+
+    int touchSessionOnMessage(
+            @Param("sessionId") Long sessionId,
+            @Param("lastMsgId") Long lastMsgId,
+            @Param("lastMsgTime") Long lastMsgTime,
+            @Param("advanceReadSeq") Long advanceReadSeq);
+
+    int refreshSessionLastMessage(
+            @Param("sessionId") Long sessionId,
+            @Param("lastMsgId") Long lastMsgId,
+            @Param("lastMsgTime") Long lastMsgTime);
+
 }

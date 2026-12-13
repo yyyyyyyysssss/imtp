@@ -88,12 +88,14 @@ public final class WindowChromeHelper {
     }
 
     public static void enableResize(Stage stage, Scene scene, double minW, double minH) {
-        final Cursor[] activeCursor = {Cursor.DEFAULT};
+        final Cursor[] activeCursor = {null};
         final double[] start = new double[6]; // mouseX, mouseY, x, y, w, h
 
         scene.addEventFilter(MouseEvent.MOUSE_MOVED, e -> {
             if (isMaximized(stage)) {
-                scene.setCursor(Cursor.DEFAULT);
+                if (scene.getCursor() != null) {
+                    scene.setCursor(null);
+                }
                 return;
             }
             double x = e.getSceneX();
@@ -105,7 +107,8 @@ public final class WindowChromeHelper {
             boolean top = y < BORDER;
             boolean bottom = y > h - BORDER;
 
-            Cursor c = Cursor.DEFAULT;
+            // 非边缘区域必须设为 null（而非 Cursor.DEFAULT），否则会覆盖子控件的 TEXT / HAND 等原生鼠标样式
+            Cursor c = null;
             if (left && top) c = Cursor.NW_RESIZE;
             else if (left && bottom) c = Cursor.SW_RESIZE;
             else if (right && top) c = Cursor.NE_RESIZE;
@@ -114,12 +117,14 @@ public final class WindowChromeHelper {
             else if (right) c = Cursor.E_RESIZE;
             else if (top) c = Cursor.N_RESIZE;
             else if (bottom) c = Cursor.S_RESIZE;
-            scene.setCursor(c);
+            if (scene.getCursor() != c) {
+                scene.setCursor(c);
+            }
         });
 
         scene.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
             activeCursor[0] = scene.getCursor();
-            if (activeCursor[0] != Cursor.DEFAULT) {
+            if (activeCursor[0] != null && activeCursor[0] != Cursor.DEFAULT) {
                 start[0] = e.getScreenX();
                 start[1] = e.getScreenY();
                 start[2] = stage.getX();
@@ -131,7 +136,7 @@ public final class WindowChromeHelper {
 
         scene.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> {
             Cursor c = activeCursor[0];
-            if (c == Cursor.DEFAULT || isMaximized(stage)) {
+            if (c == null || c == Cursor.DEFAULT || isMaximized(stage)) {
                 return;
             }
             double dx = e.getScreenX() - start[0];

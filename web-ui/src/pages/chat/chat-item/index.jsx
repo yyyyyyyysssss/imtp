@@ -3,10 +3,16 @@ import { Tooltip } from 'antd';
 import { PhoneOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import SmartAvatar from '../../../components/smart-avatar';
 import { useDispatch, useSelector } from 'react-redux';
+import reduxStore from '../../../redux/store';
 import { fetchMessageByUserSessionId } from '../../../api/ApiService';
 import ChatItemFooter from '../../../components/chat-item-footer';
 import MessageList from '../../../components/message-list';
-import { DEFAULT_FIRST_ITEM_INDEX, loadMessage, startVoiceCall } from '../../../redux/slices/chatSlice';
+import QuoteContextDrawer from '../../../components/quote-context-drawer';
+import {
+    DEFAULT_FIRST_ITEM_INDEX,
+    loadMessage,
+    startVoiceCall
+} from '../../../redux/slices/chatSlice';
 import { CallOperation, CallType, DeliveryMethod } from '../../../enum';
 import './index.less';
 import ChatItemRightClickMenu from '../../../components/chat-item-right-click-menu';
@@ -19,6 +25,7 @@ const ChatItem = React.memo(({ sessionId }) => {
     const dispatch = useDispatch();
 
     const prevMsgId = session?.prevMsgId;
+    const oldestSeq = Number(session?.oldestSeq || 0);
     const messages = session?.messages || [];
     const firstItemIndex = session?.firstItemIndex ?? DEFAULT_FIRST_ITEM_INDEX;
     const hasMore = session?.hasMore !== undefined ? session.hasMore : true;
@@ -28,6 +35,10 @@ const ChatItem = React.memo(({ sessionId }) => {
     const [loadingMore, setLoadingMore] = useState(false);
 
     const [quoteMessageId, setQuoteMessageId] = useState(null);
+    const [contextDrawerState, setContextDrawerState] = useState({
+        open: false,
+        quote: null
+    });
 
     // 初始加载会话历史消息
     useEffect(() => {
@@ -70,13 +81,23 @@ const ChatItem = React.memo(({ sessionId }) => {
 
     // 向上滚动加载更早的历史消息
     const loadMoreData = useCallback(async () => {
-        if (loadingMoreRef.current || !hasMore || !prevMsgId) {
-            return;
+        const latestSession = reduxStore.getState().chat.entities.sessions[sessionId];
+        const curHasMore = latestSession?.hasMore !== undefined ? latestSession.hasMore : hasMore;
+        const curOldestSeq = Number(latestSession?.oldestSeq || oldestSeq || 0);
+        const curPrevMsgId = latestSession?.prevMsgId || prevMsgId;
+        if (loadingMoreRef.current || !curHasMore || (!curOldestSeq && !curPrevMsgId)) {
+            return 0;
         }
         loadingMoreRef.current = true;
         setLoadingMore(true);
         try {
-            const data = await fetchMessageByUserSessionId(sessionId, prevMsgId, 1, PAGE_SIZE);
+            const data = await fetchMessageByUserSessionId(
+                sessionId,
+                curPrevMsgId,
+                1,
+                PAGE_SIZE,
+                curOldestSeq || null
+            );
             const messageList = data?.list || [];
             const total = Number(data?.total || 0);
             const nextHasMore =
@@ -93,13 +114,27 @@ const ChatItem = React.memo(({ sessionId }) => {
                     hasMore: nextHasMore
                 })
             );
+            return newMessageList.length;
         } catch (err) {
             console.error('[ChatItem] loadMoreData failed:', err);
+            return 0;
         } finally {
             loadingMoreRef.current = false;
             setLoadingMore(false);
         }
-    }, [dispatch, hasMore, prevMsgId, sessionId, userInfo.id]);
+    }, [dispatch, hasMore, oldestSeq, prevMsgId, sessionId, userInfo.id]);
+
+    // 跨页引用消息：主窗口不动，打开右侧上下文抽屉查看
+    const openQuoteContextDrawer = useCallback((quote) => {
+        setContextDrawerState({
+            open: true,
+            quote: { ...quote }
+        });
+    }, []);
+
+    const closeQuoteContextDrawer = useCallback(() => {
+        setContextDrawerState((prev) => ({ ...prev, open: false }));
+    }, []);
 
     // 右键菜单
     const [rightMenu, setRightMenu] = useState({
@@ -219,6 +254,7 @@ const ChatItem = React.memo(({ sessionId }) => {
                     loadingMore={loadingMore}
                     ready={messageInit}
                     onLoadMore={loadMoreData}
+                    onOpenQuoteContext={openQuoteContextDrawer}
                     onMessageContextMenu={handleContextMenu}
                     onQuoteMessage={openQuote}
                 />
@@ -246,6 +282,14 @@ const ChatItem = React.memo(({ sessionId }) => {
                     close={handleRightMenuClose}
                 />
             )}
+
+            <QuoteContextDrawer
+                open={contextDrawerState.open}
+                session={session}
+                userInfo={userInfo}
+                quote={contextDrawerState.quote}
+                onClose={closeQuoteContextDrawer}
+            />
         </div>
     );
 });

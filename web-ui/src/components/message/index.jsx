@@ -25,7 +25,8 @@ import { formatChatDate } from '../../utils';
 
 const TIME_DIVIDER_GAP_MS = 5 * 60 * 1000;
 
-const Message = React.memo(({ sessionId, messageId, prevMessageId, localIndex, onContextMenu, onQuote }) => {
+const Message = React.memo(
+    ({ sessionId, messageId, prevMessageId, localIndex, onContextMenu, onQuote, onJumpToQuote, highlighted = false }) => {
     const dispatch = useDispatch();
     const message = useSelector((state) => state.chat.entities.messages[messageId]);
     const prevMessage = useSelector((state) =>
@@ -106,6 +107,7 @@ const Message = React.memo(({ sessionId, messageId, prevMessageId, localIndex, o
                         content={msgContent}
                         direction={isSelf ? 'RIGHT' : 'LEFT'}
                         quoteMessage={meta?.quoteMessage}
+                        onJumpToQuote={onJumpToQuote}
                     />
                 );
             case MessageType.IMAGE_MESSAGE:
@@ -240,11 +242,15 @@ const Message = React.memo(({ sessionId, messageId, prevMessageId, localIndex, o
                         <MessageQuote
                             message={contentMetadata.quoteMessage}
                             variant="standalone"
+                            onJump={onJumpToQuote}
                         />
                     )}
 
                     <div className={`oxygen-msg-bubble-line ${self ? 'is-self' : 'is-other'}`}>
-                        <div className="oxygen-msg-content-wrap" onContextMenu={handleContextMenu}>
+                        <div
+                            className={`oxygen-msg-content-wrap ${highlighted ? 'is-highlighted' : ''}`}
+                            onContextMenu={handleContextMenu}
+                        >
                             {renderItem(type, self, status, content, contentMetadata)}
                         </div>
 

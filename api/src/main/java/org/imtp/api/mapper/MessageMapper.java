@@ -21,5 +21,31 @@ public interface MessageMapper extends BaseMapper<Message> {
             @Param("afterSeq") Long afterSeq,
             @Param("limit") Integer limit);
 
+    List<MessageInfo> findSessionMessagesAfterSeq(
+            @Param("userId") Long userId,
+            @Param("sessionId") Long sessionId,
+            @Param("conversationId") String conversationId,
+            @Param("afterSeq") Long afterSeq,
+            @Param("limit") Integer limit);
+
+    List<MessageInfo> findSessionMessagesBeforeSeq(
+            @Param("userId") Long userId,
+            @Param("sessionId") Long sessionId,
+            @Param("conversationId") String conversationId,
+            @Param("beforeSeq") Long beforeSeq,
+            @Param("limit") Integer limit);
+
+    List<MessageInfo> findSessionMessagesAtOrBeforeSeq(
+            @Param("userId") Long userId,
+            @Param("sessionId") Long sessionId,
+            @Param("conversationId") String conversationId,
+            @Param("targetSeq") Long targetSeq,
+            @Param("limit") Integer limit);
+
+    Long findSeqByBoxOrMsgId(
+            @Param("userId") Long userId,
+            @Param("sessionId") Long sessionId,
+            @Param("idOrMsgId") Long idOrMsgId);
+
     Long findMaxSeqByConversationId(@Param("conversationId") String conversationId);
 }

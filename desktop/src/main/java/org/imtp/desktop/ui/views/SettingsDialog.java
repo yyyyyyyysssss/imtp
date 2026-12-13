@@ -243,14 +243,13 @@ public final class SettingsDialog {
         CheckBox flashCheck = new CheckBox("窗口隐藏或最小化期间收到新消息时，闪烁系统托盘图标");
         flashCheck.getStyleClass().add("ox-login-check");
         flashCheck.setSelected(s.isTrayFlashOnMessage());
-        flashCheck.selectedProperty().addListener((obs, o, selected) ->
-                AppSettingsStore.update(cfg -> cfg.setTrayFlashOnMessage(selected)));
+        flashCheck.selectedProperty()
+                .addListener((obs, o, selected) -> AppSettingsStore.update(cfg -> cfg.setTrayFlashOnMessage(selected)));
 
         VBox group1 = new VBox(
                 settingRow("界面主题", "在 Oxygen 浅色与深空暗黑之间即时切换", themeSeg, true),
                 settingRow("发送快捷键", "切换消息输入框的发送按键习惯", keySeg, true),
-                settingRow("点击关闭按钮", "控制主窗口右上角 × 按钮的行为", closeSeg, false)
-        );
+                settingRow("点击关闭按钮", "控制主窗口右上角 × 按钮的行为", closeSeg, false));
         group1.getStyleClass().add("ox-settings-group");
 
         VBox group2 = new VBox(flashCheck);
@@ -261,8 +260,7 @@ public final class SettingsDialog {
                 sectionKicker("外观与交互"),
                 group1,
                 sectionKicker("消息提醒"),
-                group2
-        );
+                group2);
         pane.setPadding(new Insets(20, 24, 28, 24));
         return pane;
     }
@@ -293,7 +291,8 @@ public final class SettingsDialog {
         Button changeDataBtn = smallBtn(Feather.EDIT_2, "更改目录");
         changeDataBtn.setOnAction(e -> {
             File chosen = pickDir(owner, "选择本地 SQLite 聊天数据目录", AppPaths.getDataDir());
-            if (chosen == null) return;
+            if (chosen == null)
+                return;
             changeDataBtn.setDisable(true);
             showToast.accept("正在安全迁移本地数据库...");
             LocalDatabase.getInstance().migrateDataDir(chosen.toPath()).thenAccept(ok -> Platform.runLater(() -> {
@@ -322,8 +321,7 @@ public final class SettingsDialog {
                 titleWithSub("本地聊天记录库（SQLite）", "按账号分库持久化会话、历史消息与离线全文检索索引，与缓存目录隔离存放"),
                 dataPathLabel,
                 dataMetaLabel,
-                dataActions
-        );
+                dataActions);
         dataBox.getStyleClass().add("ox-settings-group");
         dataBox.setPadding(new Insets(14, 16, 14, 16));
 
@@ -358,7 +356,7 @@ public final class SettingsDialog {
         usageFill.prefWidthProperty().bind(usageBar.widthProperty().multiply(usageRatio));
         usageFill.maxWidthProperty().bind(usageBar.widthProperty().multiply(usageRatio));
 
-        final long[] usedBytesHolder = {0L};
+        final long[] usedBytesHolder = { 0L };
         Runnable syncUsage = () -> {
             int limitMb = AppSettingsStore.get().getMaxCacheSizeMb();
             long limitBytes = (long) limitMb * 1024L * 1024L;
@@ -394,7 +392,8 @@ public final class SettingsDialog {
         Button changeCacheBtn = smallBtn(Feather.EDIT_2, "更改目录");
         changeCacheBtn.setOnAction(e -> {
             File chosen = pickDir(owner, "选择图片与视频缓存目录", AppPaths.getCacheDir());
-            if (chosen == null) return;
+            if (chosen == null)
+                return;
             changeCacheBtn.setDisable(true);
             showToast.accept("正在迁移媒体缓存目录...");
             MediaCache.changeCacheDir(chosen.toPath(), true).thenAccept(ok -> Platform.runLater(() -> {
@@ -433,13 +432,12 @@ public final class SettingsDialog {
                 titleWithSub("图片、头像与视频缓存", "缓存远端媒体文件，滚动与二次打开视频免重复下载"),
                 cachePathLabel,
                 cacheMetaLabel,
-                cacheActions
-        );
+                cacheActions);
         cacheBox.getStyleClass().add("ox-settings-group");
         cacheBox.setPadding(new Insets(14, 16, 14, 16));
 
         // ==================== 缓存空间上限（独立卡片：用量可视化 + 等宽分段选择） ====================
-        int[] limitOptions = {256, 512, 1024, 2048};
+        int[] limitOptions = { 256, 512, 1024, 2048 };
         Button[] limitBtns = new Button[limitOptions.length];
         HBox limitSeg = new HBox(4);
         limitSeg.getStyleClass().add("ox-seg-group");
@@ -494,7 +492,7 @@ public final class SettingsDialog {
         Label cfgPath = new Label(AppPaths.getSettingsFile().toAbsolutePath().toString());
         cfgPath.getStyleClass().add("ox-settings-path");
         cfgPath.setWrapText(true);
-        Button openCfgBtn = smallBtn(Feather.EXTERNAL_LINK, "打开配置目录");
+        Button openCfgBtn = smallBtn(Feather.EXTERNAL_LINK, "");
         openCfgBtn.setOnAction(e -> AppPaths.openInFileManager(AppPaths.getConfigDir()));
         HBox cfgRow = new HBox(10, cfgPath, openCfgBtn);
         cfgRow.setAlignment(Pos.CENTER_LEFT);
@@ -502,8 +500,7 @@ public final class SettingsDialog {
 
         VBox cfgBox = new VBox(6,
                 titleWithSub("偏好配置文件", "轻量 JSON 引导文件（与聊天库解耦，启动即读）"),
-                cfgRow
-        );
+                cfgRow);
         cfgBox.getStyleClass().add("ox-settings-group");
         cfgBox.setPadding(new Insets(14, 16, 14, 16));
 
@@ -512,8 +509,7 @@ public final class SettingsDialog {
                 dataBox,
                 cacheBox,
                 limitBox,
-                cfgBox
-        );
+                cfgBox);
         pane.setPadding(new Insets(20, 24, 28, 24));
         return pane;
     }

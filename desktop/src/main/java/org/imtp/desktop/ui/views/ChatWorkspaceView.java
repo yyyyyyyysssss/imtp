@@ -6,6 +6,8 @@ import javafx.animation.PauseTransition;
 import javafx.animation.RotateTransition;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.ListChangeListener;
 import javafx.collections.transformation.FilteredList;
@@ -15,6 +17,8 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.Dragboard;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.*;
@@ -22,6 +26,7 @@ import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 import org.imtp.common.enums.DeliveryMethod;
+import org.imtp.common.packet.MessageQuote;
 import org.imtp.desktop.store.ChatStore;
 import org.imtp.desktop.store.MessageItemModel;
 import org.imtp.desktop.store.SessionModel;
@@ -71,12 +76,17 @@ public class ChatWorkspaceView extends HBox {
 
     private SessionModel boundSession;
     private ScrollBar verticalScrollBar;
+    private ScrollBar sessionScrollBar;
     private boolean atBottom = true;
     private boolean restoringScroll = false;
+    private boolean syncingSessionSelection = false;
+    private int lastSyncedSessionIndex = -1;
     private int pendingNewCount = 0;
     private long scrollSnapToken = 0;
     private long lastAutoLoadMs = 0;
     private ContextMenu activeSessionMenu;
+    private final ObjectProperty<Long> highlightedMessageId = new SimpleObjectProperty<>(null);
+    private PauseTransition highlightClearTimer;
 
     public ChatWorkspaceView(Stage stage, BiConsumer<SessionModel, Boolean> onStartCall) {
         this.stage = stage;
@@ -174,10 +184,22 @@ public class ChatWorkspaceView extends HBox {
         sessionListView.setPlaceholder(new Label("暂无会话记录"));
         sessionListView.setCellFactory(lv -> new SessionListCell());
         sessionListView.getSelectionModel().selectedItemProperty().addListener((obs, oldS, newS) -> {
+            if (syncingSessionSelection || store.isReorderingSessions()) {
+                return;
+            }
             if (newS != null && newS != store.getSelectedSession().get()) {
                 store.selectSession(newS);
             }
         });
+        sessionListView.addEventFilter(ScrollEvent.SCROLL, e -> {
+            if (e.getDeltaY() < 0) {
+                ScrollBar sb = findSessionScrollBar();
+                if (sb != null && sb.isVisible() && (sb.getMax() - sb.getValue()) <= 0.08) {
+                    store.loadMoreSessions();
+                }
+            }
+        });
+        sessionListView.skinProperty().addListener((obs, o, n) -> hookSessionScrollBarIfNeeded());
         VBox.setVgrow(sessionListView, Priority.ALWAYS);
 
         sidebar.getChildren().addAll(header, sessionListView);
@@ -221,7 +243,9 @@ public class ChatWorkspaceView extends HBox {
         messageListView.setCellFactory(lv -> new MessageListCell(
                 lv,
                 composer::setQuote,
-                this::handleDeleteMessage
+                this::handleDeleteMessage,
+                this::jumpToQuotedMessage,
+                highlightedMessageId
         ));
 
         topLoadingIcon.setIconSize(13);
@@ -241,13 +265,19 @@ public class ChatWorkspaceView extends HBox {
         StackPane.setAlignment(topLoadingPill, Pos.TOP_CENTER);
         StackPane.setMargin(topLoadingPill, new Insets(10, 0, 0, 0));
 
-        // 触顶继续向上滚轮时也自动触发分页加载
+        // 触顶继续向上滚轮自动加载更早；历史窗口态触底继续向下滚轮自动加载更新
         messageListView.addEventFilter(ScrollEvent.SCROLL, e -> {
-            if (e.getDeltaY() > 0 && !restoringScroll) {
-                ScrollBar sb = findVerticalScrollBar();
-                if (sb != null && sb.isVisible() && sb.getValue() <= 0.03) {
-                    maybeAutoLoadMore();
-                }
+            if (restoringScroll) {
+                return;
+            }
+            ScrollBar sb = findVerticalScrollBar();
+            if (sb == null || !sb.isVisible()) {
+                return;
+            }
+            if (e.getDeltaY() > 0 && sb.getValue() <= 0.03) {
+                maybeAutoLoadMore();
+            } else if (e.getDeltaY() < 0 && (sb.getMax() - sb.getValue()) <= 0.05) {
+                maybeAutoLoadNewer();
             }
         });
 
@@ -290,13 +320,20 @@ public class ChatWorkspaceView extends HBox {
     }
 
     private void wireStoreBindings() {
-        store.getSessions().addListener((ListChangeListener<SessionModel>) c ->
-                sessionCountLabel.setText(String.valueOf(store.getSessions().size())));
+        store.getSessions().addListener((ListChangeListener<SessionModel>) c -> {
+            sessionCountLabel.setText(String.valueOf(store.getSessions().size()));
+            Platform.runLater(this::syncSessionListSelection);
+        });
 
         store.getSelectedSession().addListener((obs, oldS, newS) -> bindSession(newS));
 
         store.setOnMessageAppended((session, msg) -> {
             if (session != boundSession) {
+                return;
+            }
+            if (session.isDetachedHistory() && !msg.isSelf()) {
+                pendingNewCount++;
+                updateScrollBottomBtn();
                 return;
             }
             if (msg.isSelf() || atBottom) {
@@ -337,9 +374,7 @@ public class ChatWorkspaceView extends HBox {
 
         emptyStage.setVisible(false);
         roomPane.setVisible(true);
-        if (sessionListView.getSelectionModel().getSelectedItem() != session) {
-            sessionListView.getSelectionModel().select(session);
-        }
+        syncSessionListSelection();
 
         boolean isGroup = session.getDeliveryMethod() == DeliveryMethod.GROUP;
         roomAvatar.setAvatar(session.getAvatar(), session.getName(), session.getId());
@@ -375,6 +410,67 @@ public class ChatWorkspaceView extends HBox {
                 session.getMessages().addListener(firstLoadListener);
             }
         }
+    }
+
+    private void syncSessionListSelection() {
+        SessionModel current = store.getSelectedSession().get();
+        int prevIdx = lastSyncedSessionIndex;
+        syncingSessionSelection = true;
+        try {
+            if (current == null) {
+                sessionListView.getSelectionModel().clearSelection();
+                lastSyncedSessionIndex = -1;
+            } else {
+                int idx = filteredSessions.indexOf(current);
+                if (idx >= 0) {
+                    if (sessionListView.getSelectionModel().getSelectedIndex() != idx
+                            || sessionListView.getSelectionModel().getSelectedItem() != current) {
+                        sessionListView.getSelectionModel().select(idx);
+                    }
+                    // 若当前选中的会话刚从下方被置顶到第 0 行，跟随滚动到顶部
+                    if (prevIdx > 0 && idx == 0) {
+                        sessionListView.scrollTo(0);
+                    }
+                    lastSyncedSessionIndex = idx;
+                } else {
+                    sessionListView.getSelectionModel().clearSelection();
+                    lastSyncedSessionIndex = -1;
+                }
+            }
+            sessionListView.refresh();
+        } finally {
+            syncingSessionSelection = false;
+        }
+    }
+
+    private ScrollBar findSessionScrollBar() {
+        if (sessionScrollBar != null) {
+            return sessionScrollBar;
+        }
+        for (Node n : sessionListView.lookupAll(".scroll-bar")) {
+            if (n instanceof ScrollBar sb && sb.getOrientation() == Orientation.VERTICAL) {
+                sessionScrollBar = sb;
+                return sb;
+            }
+        }
+        return null;
+    }
+
+    private void hookSessionScrollBarIfNeeded() {
+        if (sessionScrollBar != null) {
+            return;
+        }
+        Platform.runLater(() -> {
+            ScrollBar sb = findSessionScrollBar();
+            if (sb == null) {
+                return;
+            }
+            sb.valueProperty().addListener((obs, oldV, newV) -> {
+                if (sb.isVisible() && (sb.getMax() - newV.doubleValue()) <= 0.08) {
+                    store.loadMoreSessions();
+                }
+            });
+        });
     }
 
     private ScrollBar findVerticalScrollBar() {
@@ -420,6 +516,10 @@ public class ChatWorkspaceView extends HBox {
                 boolean nearTop = sb.isVisible() && v <= 0.03;
                 if (nearTop) {
                     maybeAutoLoadMore();
+                }
+                boolean nearBottomTrigger = sb.isVisible() && (max - v) <= 0.05;
+                if (nearBottomTrigger) {
+                    maybeAutoLoadNewer();
                 }
             });
         });
@@ -600,20 +700,99 @@ public class ChatWorkspaceView extends HBox {
         topLoadingPill.setVisible(false);
     }
 
-    private void scrollToBottom() {
-        if (boundSession != null) {
-            snapToTrueBottom(boundSession);
+    private void maybeAutoLoadNewer() {
+        if (restoringScroll || boundSession == null
+                || !boundSession.isDetachedHistory()
+                || !boundSession.isHasNewer()
+                || boundSession.isLoadingNewer()) {
+            return;
         }
+        long now = System.currentTimeMillis();
+        if (now - lastAutoLoadMs < 350) {
+            return;
+        }
+        lastAutoLoadMs = now;
+        SessionModel target = boundSession;
+        store.loadNewerMessages(target, added -> {
+            if (boundSession == target) {
+                updateScrollBottomBtn();
+            }
+        });
+    }
+
+    private void jumpToQuotedMessage(MessageQuote quote) {
+        SessionModel targetSession = boundSession;
+        if (targetSession == null || quote == null) {
+            return;
+        }
+        showTopLoadingPill();
+        store.jumpToMessage(targetSession, quote, result -> {
+            hideTopLoadingPill();
+            if (boundSession != targetSession || result == null || !result.found() || result.index() < 0) {
+                return;
+            }
+            int scrollIdx = Math.max(0, result.index() - 1);
+            restoringScroll = true;
+            atBottom = !result.detached() && result.index() >= targetSession.getMessages().size() - 1;
+            messageListView.scrollTo(scrollIdx);
+            if (result.messageId() != null) {
+                flashMessageHighlight(result.messageId());
+            }
+            updateScrollBottomBtn();
+            Platform.runLater(() -> {
+                if (boundSession == targetSession) {
+                    messageListView.scrollTo(scrollIdx);
+                    messageListView.layout();
+                }
+                restoringScroll = false;
+                updateScrollBottomBtn();
+            });
+        });
+    }
+
+    private void flashMessageHighlight(Long messageId) {
+        if (messageId == null) {
+            return;
+        }
+        if (highlightClearTimer != null) {
+            highlightClearTimer.stop();
+        }
+        highlightedMessageId.set(messageId);
+        messageListView.refresh();
+        highlightClearTimer = new PauseTransition(Duration.millis(1600));
+        highlightClearTimer.setOnFinished(e -> {
+            highlightedMessageId.set(null);
+            messageListView.refresh();
+        });
+        highlightClearTimer.play();
+    }
+
+    private void scrollToBottom() {
+        if (boundSession == null) {
+            return;
+        }
+        if (boundSession.isDetachedHistory()) {
+            SessionModel target = boundSession;
+            store.returnToLatestMessages(target, () -> {
+                if (boundSession == target) {
+                    snapToTrueBottom(target);
+                }
+            });
+            return;
+        }
+        snapToTrueBottom(boundSession);
     }
 
     private void updateScrollBottomBtn() {
-        boolean show = !atBottom || pendingNewCount > 0;
+        boolean detached = boundSession != null && boundSession.isDetachedHistory();
+        boolean show = detached || !atBottom || pendingNewCount > 0;
         scrollBottomBtn.setManaged(show);
         scrollBottomBtn.setVisible(show);
         if (pendingNewCount > 0) {
-            scrollBottomBtn.setText((pendingNewCount > 99 ? "99+" : pendingNewCount) + " 条新消息");
+            String suffix = detached ? " 条新消息 · 回到最新" : " 条新消息";
+            scrollBottomBtn.setText((pendingNewCount > 99 ? "99+" : pendingNewCount) + suffix);
         } else {
-            scrollBottomBtn.setText("回到底部");
+            scrollBottomBtn.setText(detached ? "回到最新消息" : "回到底部");
         }
     }
 
@@ -705,11 +884,22 @@ public class ChatWorkspaceView extends HBox {
             menu.setAutoHide(true);
             menu.setOnShowing(e -> {
                 if (menu.getScene() != null) {
+                    menu.getScene().setFill(Color.TRANSPARENT);
                     ThemeManager.attach(menu.getScene());
+                    if (menu.getScene().getRoot() != null
+                            && !menu.getScene().getRoot().getStyleClass().contains("ox-popup-root")) {
+                        menu.getScene().getRoot().getStyleClass().add("ox-popup-root");
+                    }
                 }
             });
-            card.setOnContextMenuRequested(e -> {
-                if (bound != null) {
+            // 右键仅弹出上下文菜单，彻底阻止 ListCell 默认的右键选中/切换会话行为
+            addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
+                if (e.getButton() == MouseButton.SECONDARY) {
+                    e.consume();
+                }
+            });
+            addEventFilter(MouseEvent.MOUSE_RELEASED, e -> {
+                if (e.getButton() == MouseButton.SECONDARY && bound != null) {
                     e.consume();
                     if (activeSessionMenu != null && activeSessionMenu.isShowing()) {
                         activeSessionMenu.hide();
@@ -718,6 +908,7 @@ public class ChatWorkspaceView extends HBox {
                     menu.show(card, e.getScreenX(), e.getScreenY());
                 }
             });
+            card.setOnContextMenuRequested(e -> e.consume());
         }
 
         @Override
@@ -745,7 +936,7 @@ public class ChatWorkspaceView extends HBox {
             item.unreadCountProperty().addListener(unreadListener);
 
             card.getStyleClass().remove("is-selected");
-            if (store.getSelectedSession().get() == item || isSelected()) {
+            if (store.getSelectedSession().get() == item) {
                 card.getStyleClass().add("is-selected");
             }
             setGraphic(card);

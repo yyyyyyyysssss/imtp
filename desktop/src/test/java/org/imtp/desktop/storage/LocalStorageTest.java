@@ -42,14 +42,16 @@ public class LocalStorageTest {
             session.setLastMsgContent("赛亚人的骄傲");
             session.setLastMsgTime(1734000000000L);
             session.setLocalSeq(12L);
+            session.setReadSeq(10L);
             session.refreshPreview();
 
             db.upsertSessionAsync(session);
-            // 本地尚无任何落盘消息时，loadSessions 应自动将 localSeq 校准为 0，确保触发离线拉取
+            // 本地尚无任何落盘消息时，loadSessions 应自动将 localSeq 校准为 0，确保触发离线拉取，同时保留 readSeq
             List<SessionModel> loadedSessions = db.loadSessions().join();
             Assert.assertEquals(1, loadedSessions.size());
             Assert.assertEquals("贝吉塔", loadedSessions.get(0).getName());
             Assert.assertEquals(0L, loadedSessions.get(0).getLocalSeq());
+            Assert.assertEquals(10L, loadedSessions.get(0).getReadSeq());
             loadedSessions.get(0).advanceServerMaxSeq(12L);
             Assert.assertTrue(loadedSessions.get(0).needsOfflineSync());
 
@@ -110,7 +112,22 @@ public class LocalStorageTest {
             Assert.assertEquals(1, recent.size());
             Assert.assertEquals(12L, recent.get(0).getSeq());
 
-            // 向上分页从本地 SQLite 命中更早消息
+            // 向上分页从本地 SQLite 命中更早消息（同时验证按 seq 游标查询与上下文窗口查询）
+            List<MessageItemModel> olderBySeq = db.loadOlderMessagesBySeq(1001L, 12L, 20).join();
+            Assert.assertEquals(1, olderBySeq.size());
+            Assert.assertEquals(11L, olderBySeq.get(0).getSeq());
+            Assert.assertEquals("更早的一条本地历史消息", olderBySeq.get(0).getContent());
+
+            LocalDatabase.LocalAroundResult around = db.loadMessagesAroundSeq(1001L, 11L, 5, 5).join();
+            Assert.assertTrue(around.targetExists());
+            Assert.assertEquals(2, around.messages().size());
+            Assert.assertEquals(11L, around.messages().get(0).getSeq());
+            Assert.assertEquals(12L, around.messages().get(1).getSeq());
+
+            List<MessageItemModel> newerBySeq = db.loadNewerMessagesBySeq(1001L, 11L, 10).join();
+            Assert.assertEquals(1, newerBySeq.size());
+            Assert.assertEquals(12L, newerBySeq.get(0).getSeq());
+
             List<MessageItemModel> olderPage = db.loadOlderMessages(
                     1001L, recent.get(0).getTimestamp(), recent.get(0).getId(), 20).join();
             Assert.assertEquals(1, olderPage.size());

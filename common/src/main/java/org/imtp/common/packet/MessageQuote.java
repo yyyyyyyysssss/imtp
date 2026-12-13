@@ -15,6 +15,10 @@ import org.imtp.common.enums.MessageType;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class MessageQuote {
 
+    private Long id;
+
+    private Long seq;
+
     private MessageType type;
 
     private String name;

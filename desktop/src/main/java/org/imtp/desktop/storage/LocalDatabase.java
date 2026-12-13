@@ -141,6 +141,7 @@ public final class LocalDatabase {
                         last_msg_time INTEGER DEFAULT 0,
                         unread_count INTEGER DEFAULT 0,
                         local_seq INTEGER DEFAULT 0,
+                        read_seq INTEGER DEFAULT 0,
                         history_exhausted INTEGER DEFAULT 0,
                         updated_at INTEGER DEFAULT 0
                     )
@@ -149,6 +150,11 @@ public final class LocalDatabase {
             // 兼容已有本地库的平滑字段迁移
             try {
                 st.execute("ALTER TABLE sessions ADD COLUMN history_exhausted INTEGER DEFAULT 0;");
+            } catch (SQLException ignored) {
+                // 列已存在时忽略
+            }
+            try {
+                st.execute("ALTER TABLE sessions ADD COLUMN read_seq INTEGER DEFAULT 0;");
             } catch (SQLException ignored) {
                 // 列已存在时忽略
             }
@@ -174,6 +180,7 @@ public final class LocalDatabase {
                     """);
 
             st.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_ts ON messages(session_id, timestamp DESC);");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_seq ON messages(session_id, seq DESC, id DESC);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_messages_conv_seq ON messages(conversation_id, seq);");
 
             st.execute("""
@@ -255,6 +262,7 @@ public final class LocalDatabase {
                     m.setLastUserName(rs.getString("last_user_name"));
                     m.setLastMsgTime(rs.getLong("last_msg_time"));
                     m.setUnreadCount(rs.getInt("unread_count"));
+                    m.setReadSeq(rs.getLong("read_seq"));
                     int msgCount = rs.getInt("local_msg_count");
                     long msgMaxSeq = rs.getLong("msg_max_seq");
                     long msgMaxTs = rs.getLong("msg_max_ts");
@@ -294,8 +302,8 @@ public final class LocalDatabase {
                     INSERT INTO sessions (
                         id, user_id, receiver_user_id, conversation_id, delivery_method,
                         name, avatar, last_msg_type, last_msg_content, last_user_name,
-                        last_msg_time, unread_count, local_seq, history_exhausted, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        last_msg_time, unread_count, local_seq, read_seq, history_exhausted, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         user_id=excluded.user_id,
                         receiver_user_id=excluded.receiver_user_id,
@@ -309,6 +317,7 @@ public final class LocalDatabase {
                         last_msg_time=excluded.last_msg_time,
                         unread_count=excluded.unread_count,
                         local_seq=MAX(sessions.local_seq, excluded.local_seq),
+                        read_seq=MAX(sessions.read_seq, excluded.read_seq),
                         history_exhausted=MAX(sessions.history_exhausted, excluded.history_exhausted),
                         updated_at=excluded.updated_at
                     """;
@@ -394,6 +403,164 @@ public final class LocalDatabase {
                 }
             } catch (Exception e) {
                 log.warn("Load recent local messages for session {} failed: {}", sessionId, e.getMessage());
+            }
+            return result;
+        }, dbExecutor);
+    }
+
+    public record LocalAroundResult(
+            List<MessageItemModel> messages,
+            boolean hasOlder,
+            boolean hasNewer,
+            boolean targetExists,
+            int olderCount,
+            int newerCount) {
+    }
+
+    /**
+     * 本地按 targetSeq 查询前后上下文窗口（命中 idx_messages_session_seq 索引）
+     */
+    public CompletableFuture<LocalAroundResult> loadMessagesAroundSeq(
+            long sessionId, long targetSeq, int before, int after) {
+        return CompletableFuture.supplyAsync(() -> {
+            if (connection == null || targetSeq <= 0) {
+                return new LocalAroundResult(Collections.emptyList(), false, false, false, 0, 0);
+            }
+            int safeBefore = Math.max(0, before);
+            int safeAfter = Math.max(0, after);
+            List<MessageItemModel> beforeRaw = new ArrayList<>();
+            List<MessageItemModel> afterRaw = new ArrayList<>();
+
+            String beforeSql = """
+                    SELECT * FROM messages
+                    WHERE session_id = ? AND seq > 0 AND seq <= ?
+                    ORDER BY seq DESC, id DESC
+                    LIMIT ?
+                    """;
+            String afterSql = """
+                    SELECT * FROM messages
+                    WHERE session_id = ? AND seq > ?
+                    ORDER BY seq ASC, id ASC
+                    LIMIT ?
+                    """;
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(beforeSql)) {
+                    ps.setLong(1, sessionId);
+                    ps.setLong(2, targetSeq);
+                    ps.setInt(3, safeBefore + 2);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            beforeRaw.add(readMessageRow(rs));
+                        }
+                    }
+                }
+                try (PreparedStatement ps = connection.prepareStatement(afterSql)) {
+                    ps.setLong(1, sessionId);
+                    ps.setLong(2, targetSeq);
+                    ps.setInt(3, safeAfter + 1);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            afterRaw.add(readMessageRow(rs));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Load local messages around seq {} for session {} failed: {}", targetSeq, sessionId, e.getMessage());
+                return new LocalAroundResult(Collections.emptyList(), false, false, false, 0, 0);
+            }
+
+            MessageItemModel target = null;
+            List<MessageItemModel> older = new ArrayList<>();
+            for (MessageItemModel m : beforeRaw) {
+                if (m.getSeq() == targetSeq && target == null) {
+                    target = m;
+                } else {
+                    older.add(m);
+                }
+            }
+            boolean hasOlder = older.size() > safeBefore;
+            if (hasOlder) {
+                older = new ArrayList<>(older.subList(0, safeBefore));
+            }
+            Collections.reverse(older);
+
+            boolean hasNewer = afterRaw.size() > safeAfter;
+            List<MessageItemModel> newer = hasNewer ? new ArrayList<>(afterRaw.subList(0, safeAfter)) : afterRaw;
+
+            List<MessageItemModel> combined = new ArrayList<>(older.size() + (target != null ? 1 : 0) + newer.size());
+            combined.addAll(older);
+            if (target != null) {
+                combined.add(target);
+            }
+            combined.addAll(newer);
+            return new LocalAroundResult(combined, hasOlder, hasNewer, target != null, older.size(), newer.size());
+        }, dbExecutor);
+    }
+
+    /**
+     * 本地优先向下分页（用于历史浏览窗口向下加载更新消息）
+     */
+    public CompletableFuture<List<MessageItemModel>> loadNewerMessagesBySeq(
+            long sessionId, long afterSeq, int limit) {
+        return CompletableFuture.supplyAsync(() -> {
+            if (connection == null || afterSeq <= 0) {
+                return Collections.emptyList();
+            }
+            List<MessageItemModel> result = new ArrayList<>();
+            String sql = """
+                    SELECT * FROM messages
+                    WHERE session_id = ?
+                      AND seq > ?
+                    ORDER BY seq ASC, id ASC
+                    LIMIT ?
+                    """;
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setLong(1, sessionId);
+                ps.setLong(2, afterSeq);
+                ps.setInt(3, Math.max(1, limit));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(readMessageRow(rs));
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Load newer local messages by seq for session {} failed: {}", sessionId, e.getMessage());
+            }
+            return result;
+        }, dbExecutor);
+    }
+
+    /**
+     * 本地优先向上分页（按 seq 游标）：读取 seq < beforeSeq 的更早历史消息
+     */
+    public CompletableFuture<List<MessageItemModel>> loadOlderMessagesBySeq(
+            long sessionId, long beforeSeq, int limit) {
+        return CompletableFuture.supplyAsync(() -> {
+            if (connection == null || beforeSeq <= 0) {
+                return Collections.emptyList();
+            }
+            List<MessageItemModel> result = new ArrayList<>();
+            String sql = """
+                    SELECT * FROM (
+                        SELECT * FROM messages
+                        WHERE session_id = ?
+                          AND seq > 0
+                          AND seq < ?
+                        ORDER BY seq DESC, id DESC
+                        LIMIT ?
+                    ) ORDER BY seq ASC, id ASC
+                    """;
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setLong(1, sessionId);
+                ps.setLong(2, beforeSeq);
+                ps.setInt(3, Math.max(1, limit));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(readMessageRow(rs));
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Load older local messages by seq for session {} failed: {}", sessionId, e.getMessage());
             }
             return result;
         }, dbExecutor);
@@ -714,8 +881,9 @@ public final class LocalDatabase {
         ps.setLong(11, s.lastMsgTime);
         ps.setInt(12, s.unreadCount);
         ps.setLong(13, s.localSeq);
-        ps.setInt(14, s.historyExhausted ? 1 : 0);
-        ps.setLong(15, now);
+        ps.setLong(14, s.readSeq);
+        ps.setInt(15, s.historyExhausted ? 1 : 0);
+        ps.setLong(16, now);
     }
 
     private static void bindMessage(PreparedStatement ps, MessageSnapshot s) throws SQLException {
@@ -815,7 +983,7 @@ public final class LocalDatabase {
     private record SessionSnapshot(
             Long id, Long userId, Long receiverUserId, String conversationId, String deliveryMethod,
             String name, String avatar, String lastMsgType, String lastMsgContent, String lastUserName,
-            long lastMsgTime, int unreadCount, long localSeq, boolean historyExhausted) {
+            long lastMsgTime, int unreadCount, long localSeq, long readSeq, boolean historyExhausted) {
         static SessionSnapshot from(SessionModel m) {
             return new SessionSnapshot(
                     m.getId(),
@@ -831,6 +999,7 @@ public final class LocalDatabase {
                     m.getLastMsgTime(),
                     m.getUnreadCount(),
                     m.getLocalSeq(),
+                    m.getReadSeq(),
                     m.isHistoryExhausted()
             );
         }

@@ -35,6 +35,8 @@ public class SessionModel {
 
     private long localSeq = 0L;
     private long serverMaxSeq = 0L;
+    private long readSeq = 0L;
+    private long oldestSeq = 0L;
     private long localLastMsgTime = 0L;
     private long serverLastMsgTime = 0L;
     private int localMsgCount = 0;
@@ -42,6 +44,9 @@ public class SessionModel {
     private boolean messageInit = false;
     private boolean hasMore = true;
     private boolean loadingMore = false;
+    private boolean detachedHistory = false;
+    private boolean hasNewer = false;
+    private boolean loadingNewer = false;
     private volatile boolean syncingDelta = false;
     private Long prevMsgId = null;
 
@@ -61,6 +66,12 @@ public class SessionModel {
     public void advanceServerMaxSeq(long seq) {
         if (seq > this.serverMaxSeq) {
             this.serverMaxSeq = seq;
+        }
+    }
+
+    public void advanceReadSeq(long seq) {
+        if (seq > this.readSeq) {
+            this.readSeq = seq;
         }
     }
 

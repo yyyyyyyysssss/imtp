@@ -19,6 +19,7 @@ public class UserSessionInfo {
     private Long receiverUserId;
     private String conversationId;
     private Long maxSeq;
+    private Long readSeq;
     private String avatar;
     private MessageType lastMsgType;
     private DeliveryMethod deliveryMethod;

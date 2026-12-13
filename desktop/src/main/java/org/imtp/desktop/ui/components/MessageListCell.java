@@ -66,6 +66,8 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     private final ListView<MessageItemModel> ownerListView;
     private final Consumer<MessageItemModel> onQuote;
     private final Consumer<MessageItemModel> onDelete;
+    private final Consumer<MessageQuote> onJumpToQuote;
+    private final javafx.beans.property.ObjectProperty<Long> highlightedMessageId;
 
     // 固定骨架节点
     private final VBox rootBox = new VBox(6);
@@ -75,6 +77,12 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     private final SmartAvatar avatarView = new SmartAvatar(38, false);
     private final VBox colBox = new VBox(4);
     private final Label senderLabel = new Label();
+    private final HBox standaloneQuoteBox = new HBox(8);
+    private final StackPane standaloneQuoteThumbPane = new StackPane();
+    private final ImageView standaloneQuoteThumbView = new ImageView();
+    private final StackPane standaloneQuotePlayBadge = new StackPane();
+    private final Label standaloneQuoteAuthorLabel = new Label();
+    private final Label standaloneQuoteContentLabel = new Label();
     private final HBox bubbleLineBox = new HBox(8);
     private final StackPane statusBox = new StackPane();
     private final FontIcon pendingIcon = new FontIcon(Feather.LOADER);
@@ -85,7 +93,10 @@ public class MessageListCell extends ListCell<MessageItemModel> {
 
     // 复用的 6 种消息槽位
     private final VBox textBubble = new VBox(6);
-    private final VBox quoteBox = new VBox(2);
+    private final HBox quoteBox = new HBox(8);
+    private final StackPane quoteThumbPane = new StackPane();
+    private final ImageView quoteThumbView = new ImageView();
+    private final StackPane quotePlayBadge = new StackPane();
     private final Label quoteAuthorLabel = new Label();
     private final Label quoteContentLabel = new Label();
     private final Label textContentLabel = new Label();
@@ -129,10 +140,14 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     public MessageListCell(
             ListView<MessageItemModel> ownerListView,
             Consumer<MessageItemModel> onQuote,
-            Consumer<MessageItemModel> onDelete) {
+            Consumer<MessageItemModel> onDelete,
+            Consumer<MessageQuote> onJumpToQuote,
+            javafx.beans.property.ObjectProperty<Long> highlightedMessageId) {
         this.ownerListView = ownerListView;
         this.onQuote = onQuote;
         this.onDelete = onDelete;
+        this.onJumpToQuote = onJumpToQuote;
+        this.highlightedMessageId = highlightedMessageId;
 
         setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         setPadding(new Insets(4, 0, 4, 0));
@@ -180,7 +195,17 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         bubbleLineBox.setAlignment(Pos.CENTER_LEFT);
         bubbleLineBox.getChildren().addAll(bubbleContainer, statusBox);
 
-        colBox.getChildren().addAll(senderLabel, bubbleLineBox);
+        configureQuoteWidget(
+                standaloneQuoteBox,
+                standaloneQuoteThumbPane,
+                standaloneQuoteThumbView,
+                standaloneQuotePlayBadge,
+                standaloneQuoteAuthorLabel,
+                standaloneQuoteContentLabel
+        );
+        standaloneQuoteBox.maxWidthProperty().bind(bubbleContainer.maxWidthProperty());
+
+        colBox.getChildren().addAll(senderLabel, standaloneQuoteBox, bubbleLineBox);
         HBox.setHgrow(colBox, Priority.SOMETIMES);
 
         rowBox.setAlignment(Pos.TOP_LEFT);
@@ -196,18 +221,102 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     }
 
     private void buildTextSlot() {
-        quoteAuthorLabel.setMaxWidth(Double.MAX_VALUE);
-        quoteContentLabel.setWrapText(true);
-        quoteContentLabel.setMaxHeight(42);
-        quoteBox.getChildren().addAll(quoteAuthorLabel, quoteContentLabel);
-        quoteBox.setManaged(false);
-        quoteBox.setVisible(false);
+        configureQuoteWidget(
+                quoteBox,
+                quoteThumbPane,
+                quoteThumbView,
+                quotePlayBadge,
+                quoteAuthorLabel,
+                quoteContentLabel
+        );
 
         textContentLabel.setWrapText(true);
         textContentLabel.maxWidthProperty().bind(bubbleContainer.maxWidthProperty().subtract(28));
 
         textBubble.getChildren().addAll(quoteBox, textContentLabel);
         bubbleContainer.getChildren().add(textBubble);
+    }
+
+    private void configureQuoteWidget(
+            HBox box,
+            StackPane thumbPane,
+            ImageView thumbView,
+            StackPane playBadge,
+            Label authorLabel,
+            Label contentLabel) {
+        thumbView.setFitWidth(38);
+        thumbView.setFitHeight(38);
+        thumbView.setPreserveRatio(false);
+        thumbView.setSmooth(true);
+        Rectangle thumbClip = new Rectangle(38, 38);
+        thumbClip.setArcWidth(10);
+        thumbClip.setArcHeight(10);
+        thumbView.setClip(thumbClip);
+
+        FontIcon playIcon = new FontIcon(Feather.PLAY);
+        playIcon.setIconSize(13);
+        playIcon.setIconColor(Color.WHITE);
+        StackPane.setMargin(playIcon, new Insets(0, 0, 0, 1));
+        playBadge.getChildren().add(playIcon);
+        playBadge.setStyle("-fx-background-color: rgba(15, 23, 42, 0.48); -fx-background-radius: 5px;");
+        playBadge.setVisible(false);
+
+        thumbPane.setMinSize(38, 38);
+        thumbPane.setPrefSize(38, 38);
+        thumbPane.setMaxSize(38, 38);
+        thumbPane.setStyle("-fx-background-color: #141923; -fx-background-radius: 5px; -fx-cursor: hand;");
+        thumbPane.getChildren().addAll(thumbView, playBadge);
+        thumbPane.setManaged(false);
+        thumbPane.setVisible(false);
+        Tooltip.install(thumbPane, new Tooltip("点击查看媒体"));
+
+        thumbPane.setOnMouseClicked(e -> {
+            if (e.getButton() != MouseButton.PRIMARY || e.getClickCount() != 1) {
+                return;
+            }
+            MessageQuote q = boundItem != null && boundItem.getMetadata() != null
+                    ? boundItem.getMetadata().getQuoteMessage()
+                    : null;
+            if (q == null || q.getContent() == null || q.getContent().isBlank()) {
+                return;
+            }
+            e.consume();
+            Stage owner = getScene() != null && getScene().getWindow() instanceof Stage s ? s : null;
+            if (q.getType() == MessageType.IMAGE) {
+                ImagePreviewDialog.show(owner, q.getContent());
+            } else if (q.getType() == MessageType.VIDEO) {
+                MessageMetadata meta = q.getContentMetadata();
+                double w = meta != null && meta.getWidth() != null ? meta.getWidth() : 640;
+                double h = meta != null && meta.getHeight() != null ? meta.getHeight() : 360;
+                VideoPlayerStage.show(owner, q.getContent(), w, h);
+            }
+        });
+
+        authorLabel.setMaxWidth(Double.MAX_VALUE);
+        contentLabel.setWrapText(true);
+        contentLabel.setMaxHeight(40);
+        VBox textCol = new VBox(2, authorLabel, contentLabel);
+        textCol.setAlignment(Pos.CENTER_LEFT);
+        textCol.setMinWidth(0);
+        HBox.setHgrow(textCol, Priority.ALWAYS);
+
+        box.setAlignment(Pos.CENTER_LEFT);
+        box.setStyle("-fx-cursor: hand;");
+        box.getChildren().addAll(thumbPane, textCol);
+        box.setManaged(false);
+        box.setVisible(false);
+        box.setOnMouseClicked(e -> {
+            if (e.getButton() != MouseButton.PRIMARY || e.getClickCount() != 1) {
+                return;
+            }
+            MessageQuote q = boundItem != null && boundItem.getMetadata() != null
+                    ? boundItem.getMetadata().getQuoteMessage()
+                    : null;
+            if (q != null && onJumpToQuote != null) {
+                e.consume();
+                onJumpToQuote.accept(q);
+            }
+        });
     }
 
     private void buildImageSlot() {
@@ -391,7 +500,12 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         contextMenu.getItems().addAll(copyMenuItem, quoteMenuItem, new SeparatorMenuItem(), deleteMenuItem);
         contextMenu.setOnShowing(e -> {
             if (contextMenu.getScene() != null) {
+                contextMenu.getScene().setFill(Color.TRANSPARENT);
                 ThemeManager.attach(contextMenu.getScene());
+                if (contextMenu.getScene().getRoot() != null
+                        && !contextMenu.getScene().getRoot().getStyleClass().contains("ox-popup-root")) {
+                    contextMenu.getScene().getRoot().getStyleClass().add("ox-popup-root");
+                }
             }
         });
 
@@ -474,9 +588,24 @@ public class MessageListCell extends ListCell<MessageItemModel> {
             }
         }
 
-        // 3. 渲染具体消息槽位
+        // 3. 渲染具体消息槽位与非文本消息的独立引用条
         hideAllSlots();
         MessageType type = item.getType() != null ? item.getType() : MessageType.TEXT;
+        MessageQuote topQuote = type != MessageType.TEXT && item.getMetadata() != null
+                ? item.getMetadata().getQuoteMessage()
+                : null;
+        if (topQuote != null) {
+            bindQuoteWidget(
+                    item, topQuote, false, true,
+                    standaloneQuoteBox, standaloneQuoteThumbPane, standaloneQuoteThumbView,
+                    standaloneQuotePlayBadge, standaloneQuoteAuthorLabel, standaloneQuoteContentLabel
+            );
+        } else {
+            standaloneQuoteBox.setManaged(false);
+            standaloneQuoteBox.setVisible(false);
+            standaloneQuoteThumbView.setImage(null);
+        }
+
         switch (type) {
             case TEXT -> bindText(item, isSelf);
             case IMAGE -> bindImage(item);
@@ -488,7 +617,14 @@ public class MessageListCell extends ListCell<MessageItemModel> {
             default -> bindText(item, isSelf);
         }
 
-        // 4. 同步刷新发送状态
+        // 4. 定位跳转闪烁高亮态
+        bubbleContainer.getStyleClass().remove("ox-msg-highlighted");
+        Long hlId = highlightedMessageId != null ? highlightedMessageId.get() : null;
+        if (hlId != null && hlId.equals(item.getId())) {
+            bubbleContainer.getStyleClass().add("ox-msg-highlighted");
+        }
+
+        // 5. 同步刷新发送状态
         updateStatusVisual(item.getStatus());
 
         setGraphic(rootBox);
@@ -514,16 +650,73 @@ public class MessageListCell extends ListCell<MessageItemModel> {
 
         MessageQuote q = item.getMetadata() != null ? item.getMetadata().getQuoteMessage() : null;
         if (q != null) {
-            quoteBox.setManaged(true);
-            quoteBox.setVisible(true);
-            quoteBox.getStyleClass().setAll(isSelf ? "ox-quote-box-self" : "ox-quote-box");
-            quoteAuthorLabel.getStyleClass().setAll(isSelf ? "ox-quote-author-self" : "ox-quote-author");
-            quoteContentLabel.getStyleClass().setAll(isSelf ? "ox-quote-text-self" : "ox-quote-text");
-            quoteAuthorLabel.setText(q.getName() != null ? q.getName() : "引用消息");
-            quoteContentLabel.setText(formatQuoteSummary(q));
+            bindQuoteWidget(
+                    item, q, isSelf, false,
+                    quoteBox, quoteThumbPane, quoteThumbView,
+                    quotePlayBadge, quoteAuthorLabel, quoteContentLabel
+            );
         } else {
             quoteBox.setManaged(false);
             quoteBox.setVisible(false);
+            quoteThumbView.setImage(null);
+        }
+    }
+
+    private void bindQuoteWidget(
+            MessageItemModel item,
+            MessageQuote q,
+            boolean isSelf,
+            boolean standalone,
+            HBox box,
+            StackPane thumbPane,
+            ImageView thumbView,
+            StackPane playBadge,
+            Label authorLabel,
+            Label contentLabel) {
+        box.setManaged(true);
+        box.setVisible(true);
+        if (standalone) {
+            box.getStyleClass().setAll("ox-quote-standalone");
+            authorLabel.getStyleClass().setAll("ox-quote-author");
+            contentLabel.getStyleClass().setAll("ox-quote-text");
+        } else {
+            box.getStyleClass().setAll(isSelf ? "ox-quote-box-self" : "ox-quote-box");
+            authorLabel.getStyleClass().setAll(isSelf ? "ox-quote-author-self" : "ox-quote-author");
+            contentLabel.getStyleClass().setAll(isSelf ? "ox-quote-text-self" : "ox-quote-text");
+        }
+        authorLabel.setText(q.getName() != null && !q.getName().isBlank() ? q.getName() : "引用消息");
+        contentLabel.setText(formatQuoteSummary(q));
+
+        boolean isImg = q.getType() == MessageType.IMAGE && q.getContent() != null && !q.getContent().isBlank();
+        boolean isVid = q.getType() == MessageType.VIDEO;
+        if (!isImg && !isVid) {
+            thumbPane.setManaged(false);
+            thumbPane.setVisible(false);
+            thumbView.setImage(null);
+            return;
+        }
+        thumbPane.setManaged(true);
+        thumbPane.setVisible(true);
+        playBadge.setVisible(isVid);
+
+        String thumbUrl = isImg
+                ? q.getContent()
+                : (q.getContentMetadata() != null ? q.getContentMetadata().getThumbnailUrl() : null);
+        if (thumbUrl == null || thumbUrl.isBlank()) {
+            thumbView.setImage(null);
+            return;
+        }
+        final long token = mediaReqSeq;
+        Image cached = MediaCache.getCached(thumbUrl, false, 38, 38);
+        if (cached != null) {
+            thumbView.setImage(cached);
+        } else {
+            thumbView.setImage(null);
+            MediaCache.load(thumbUrl, false, 38, 38, img -> {
+                if (token == mediaReqSeq && boundItem == item) {
+                    thumbView.setImage(img);
+                }
+            }, null);
         }
     }
 
@@ -737,8 +930,9 @@ public class MessageListCell extends ListCell<MessageItemModel> {
             return q.getContent() != null ? q.getContent() : "";
         }
         return switch (q.getType()) {
-            case IMAGE -> "[图片]";
-            case VIDEO -> "[视频]";
+            case IMAGE -> "[图片] 点击缩略图查看";
+            case VIDEO -> "[视频]" + (q.getContentMetadata() != null && q.getContentMetadata().getDurationDesc() != null
+                    ? " " + q.getContentMetadata().getDurationDesc() : "") + " 点击播放";
             case VOICE -> "[语音]";
             case FILE -> "[文件] " + (q.getContentMetadata() != null && q.getContentMetadata().getName() != null
                     ? q.getContentMetadata().getName() : "");

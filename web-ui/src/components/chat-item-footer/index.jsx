@@ -248,7 +248,7 @@ const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) =
     }, [messageId, editor]);
 
     //发送消息
-    const sendMessage = (message) => {
+    const sendMessage = async (message) => {
         let editorFlag = false;
         if (!message) {
             const json = editor.getJSON();
@@ -464,6 +464,8 @@ const ChatItemFooter = React.memo(({ session, messageId, closeContentFooter }) =
             if (quoteMessage) {
                 message.contentMetadata = {
                     quoteMessage: {
+                        id: quoteMessage.serverMsgId || quoteMessage.id,
+                        seq: Number(quoteMessage.seq || 0) || null,
                         type: quoteMessage.type,
                         name: quoteMessage.name,
                         content: quoteMessage.content,

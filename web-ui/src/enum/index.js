@@ -18,6 +18,11 @@ export const SignalingType = Object.freeze({
     CLOSE: 6
 })
 
+export const SystemNotifyType = Object.freeze({
+    SESSION_READ: 1,
+    SESSION_DELETE: 2
+})
+
 export const MessageType = Object.freeze({
     TEXT_MESSAGE: 1,
     VOICE_MESSAGE: 2,

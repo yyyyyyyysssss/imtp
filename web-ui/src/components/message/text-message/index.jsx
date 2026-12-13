@@ -2,7 +2,7 @@ import React from 'react';
 import './index.less';
 import MessageQuote from '../../message-quote';
 
-const TextMessage = React.memo(({ content, direction, quoteMessage }) => {
+const TextMessage = React.memo(({ content, direction, quoteMessage, onJumpToQuote }) => {
     const isRight = direction === 'RIGHT';
     return (
         <div
@@ -14,6 +14,7 @@ const TextMessage = React.memo(({ content, direction, quoteMessage }) => {
                 <MessageQuote
                     message={quoteMessage}
                     variant={isRight ? 'bubble-self' : 'bubble-other'}
+                    onJump={onJumpToQuote}
                 />
             )}
             <div className="text-message-body">{content}</div>
