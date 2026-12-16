@@ -74,8 +74,9 @@ public class SessionModel {
     /**
      * 实时单条消息或发送 ACK 到达时尝试连续推进同步水位：
      * - 始终更新 maxKnownSeq (serverMaxSeq)
-     * - 仅当连续（localSeq == 0 或 seq == localSeq + 1）时推进 localSeq
-     * - 若出现跳号（如 localSeq=100 收到 seq=102），保持 localSeq=100 不动并返回 false，交由补洞同步拉齐 101
+     * - 仅严格连续（seq == localSeq + 1）时推进 localSeq：
+     *   新会话首条消息 seq=1 天然满足 1 == 0 + 1；
+     *   老会话在新设备上（localSeq=0）若先收到实时消息 seq=501，保持 localSeq=0 不动并返回 false，避免跳过首屏历史同步！
      */
     public boolean advanceLocalSeqContinuous(long seq) {
         if (seq <= 0) {
@@ -85,7 +86,7 @@ public class SessionModel {
         if (seq <= this.localSeq) {
             return true;
         }
-        if (this.localSeq == 0L || seq == this.localSeq + 1L) {
+        if (seq == this.localSeq + 1L) {
             this.localSeq = seq;
             return true;
         }

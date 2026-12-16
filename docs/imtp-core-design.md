@@ -239,9 +239,9 @@ stateDiagram-v2
 - **分级超时阶梯**：**首传等 `4s` → 重试 #1 等 `6s` → 重试 #2 等 `8s`**（共 3 次尝试，总窗口 `18s`），每次调度递增单条目 `generation` 编号防止过期定时器误触发。
 - **断链暂存 + 重连即时补发**：发送瞬间若通道未就绪，不立刻标 `FAILED`，保留在待确认队列并调用 `reconnectNow()`；重连鉴权通过后，按 `createdAt` 顺序遍历所有 `IN_FLIGHT` 消息立即补发一次并刷新当前超时定时器。
 - **显式拒绝不盲目重试**：收到服务端明确返回的 `MessageState.FAILED` 立即取消定时器并标记 `FAILED`，保留原始载荷供用户点击“发送失败，点击重发”手动触发（仍复用原 `ackId`）。
-- **迟到成功 ACK 纠偏**：即便超时已标 `FAILED`，若后续收到该 `ackId` 的 `DELIVERED` ACK 或同步拉回同 `msgId` 记录，统一合并为 `DELIVERED`（终态不可逆，旧失败回调不得覆盖成功）。
-
-> **已知增量优化点**：后续可在 `api` 历史/增量/around 接口的 `MessageInfo` 中补齐返回本人发送消息的 `clientMsgId`，这样即便 ACK 永久丢失、消息先经 HTTP 同步回来，客户端也能直接按 `(senderId, clientMsgId)` 精准合并本地 `localId`（合并前兼容按 `msgId` 合并与原 `ackId` 重发取回 ACK）。
+- **迟到成功 ACK 与 HTTP 先到合并纠偏**：
+  - `api` 历史（`/messages`）、增量（`/sync`、`/sync/batch`）与上下文（`/around`）接口返回的 `MessageInfo` 已对**本人发送消息**透出 `clientMsgId`（他人消息置空防泄露）；
+  - 即便 ACK 永久丢失、消息先经 HTTP 同步回来，客户端可直接按 `(senderId/self, clientMsgId)` 原地合并到本地待确认/失败记录，补全真实 `msgId`/`seq`、置为 `DELIVERED` 并取消在途重试定时器（终态不可逆，旧失败回调不得覆盖成功）。
 
 ---
 
@@ -253,7 +253,7 @@ stateDiagram-v2
 
 | 游标 | 持久化列 | 语义 | 严格推进规则 |
 |---|---|---|---|
-| **`syncedSeq`** | `sessions.synced_seq`（兼容旧列 `local_seq`） | 连续已同步水位，确保 `1 .. syncedSeq` 已扫描覆盖 | **仅在两种情况推进**：① 实时帧/ACK 严格连续（`syncedSeq == 0` 或 `seq == syncedSeq + 1`）；② 单一串行分页同步器拉回服务端权威顺序页后，按**该页实际最大 `seq`**推进（自然跳过服务端永久不存在的空号，避免死循环） |
+| **`syncedSeq`** | `sessions.synced_seq`（兼容旧列 `local_seq`） | 连续已同步水位，确保 `1 .. syncedSeq` 已扫描覆盖 | **仅在两种情况推进**：① 实时帧/ACK **严格连续**（仅允许 `seq == syncedSeq + 1`——新会话首条 `seq=1` 天然满足 `1 == 0 + 1`；老会话新设备 `syncedSeq=0` 收到实时 `seq=501` 必须保持 `syncedSeq=0`，严禁跳过首屏历史同步）；② 单一串行分页同步器拉回服务端权威顺序页后，按**该页实际最大 `seq`**推进（自然跳过服务端永久不存在的空号，避免死循环） |
 | **`maxKnownSeq`** | `sessions.max_known_seq` | 任何渠道（会话列表摘要、实时推送、自己 ACK、本地消息表）观察到的最大 `seq` | 始终取 `max`；只要 `maxKnownSeq > syncedSeq` 即存在未同步区间或空洞，必须触发补拉 |
 | **`readSeq`** | `sessions.read_seq` | 用户已读水位（多端同步 `SESSION_READ` 取最大值） | 仅在用户查看且**不超过已连续同步可见水位 `syncedSeq`** 时推进并防抖上报（`300ms` 合并）；存在未补齐空洞时绝不越级把漏消息标为已读 |
 
@@ -283,7 +283,7 @@ stateDiagram-v2
 
 | 表 | 核心字段与索引 | 职责 |
 |---|---|---|
-| `sessions` | `id`、`user_id`、`receiver_user_id`、`conversation_id`(UNIQUE)、`delivery_method`、`name`、`avatar`、`last_msg_type/content/user_name/time`、`unread_count`、**`synced_seq`、`max_known_seq`、`read_seq`**、`history_exhausted`、`is_pinned`、`is_muted`、`deleted_boundary_seq`、`updated_at` | 会话列表与三游标持久化；重启重载时用 `min(stored_synced_seq, msg_max_seq)` 校准 `synced_seq`，用 `max` 校准 `max_known_seq`，保障崩溃后空洞必恢复 |
+| `sessions` | `id`、`user_id`、`receiver_user_id`、`conversation_id`(UNIQUE)、`delivery_method`、`name`、`avatar`、`last_msg_type/content/user_name/time`、`unread_count`、**`synced_seq`、`max_known_seq`、`read_seq`**、`history_exhausted`、`is_pinned`、`is_muted`、`deleted_boundary_seq`、`updated_at` | 会话列表与三游标持久化；重启重载时若 `stored_synced_seq > 0` 取 `min(stored_synced_seq, msg_max_seq)`，若 `stored_synced_seq == 0` 保持 `0` 触发首屏同步，并用 `max` 校准 `max_known_seq`，保障崩溃后空洞与首屏必恢复 |
 | `messages` | `local_id`(PK)、`msg_id`(可空 UNIQUE)、`ack_id`(可空)、`session_id`、`conversation_id`、`seq`、`sender_id`、`receiver_id`、`sender_name`、`sender_avatar`、`is_self`、`type`、`delivery_method`、`content`、`metadata_json`、`timestamp`、`status`、`attempt`、`next_retry_at`、`created_at` | 承载聊天时间线与待发/失败 Outbox（避免双表同步）；索引：`(conversation_id, seq, msg_id)`、`(sender_id, ack_id)` 部分唯一索引（`ack_id > 0`）、`(status, next_retry_at)` |
 | `session_drafts` | `session_id`(PK)、`draft_text`、`updated_at` | 输入框草稿持久化 |
 | `user_profiles` | `user_id`(PK)、`username`、`nickname`、`nickname_pinyin`、`remark`、`avatar`、`relation_type`、`updated_at` | 好友与群成员资料离线缓存 + 拼音检索支持 |
@@ -364,6 +364,6 @@ stateDiagram-v2
 | **Phase 2：`core/engine` 通信与存储核** | 实现 `TcpTransport`（预留 `WebSocketTransport`）、指数退避重连、心跳、单飞 Token 刷新、分级 ACK 重试、三游标同步引擎、SQLDelight Schema 与旧库迁移 | 针对真实本地 `server`/`api` 跑通集成测试：断网单飞重连、旧连接关闭不干扰新连接、落库失败回 `FAILED` 不留脏键、超 24h 重发 DB 幂等、`100→102` 及 `102→260` 大空洞不漏消息、重启空洞自恢复 |
 | **Phase 3：媒体缓存、上传、通讯录与通话核** | 迁入 `ImageCacheManager`、`ProgressiveMediaCache`、`DiskCacheLruPruner`、`ChunkedUploadManager`、`ContactService`（含拼音）与 `CallStateMachine` | 单路渐进缓存仅发 1 次上游拉流、>64KB seek 穿透、Windows 无锁落盘、LRU 淘汰达标、通话忙线自动 `BUSY` 与跨会话信令隔离通过 |
 | **Phase 4：Desktop 瘦身接入** | `core/engine` 发布本地 Maven；`desktop` 移除自建 Netty `Client`、`LocalDatabase`、同步与缓存逻辑，改为 `JavaImtpClient` + 薄 `FxChatStoreAdapter` | 桌面端所有聊天、媒体边下边播、音视频通话、多账号切换、目录迁移、离线秒开零回归 |
-| **Phase 5：Android / iOS 接入与可选服务端协议统一** | 产出 `.aar` / `.xcframework` 接入移动端；按需让 `server`/`api` 消费 `core/protocol` JVM `.jar` 并补齐 `MessageInfo.clientMsgId`、精准未读计数与分片幂等 | 三端互发文本/媒体/群聊、跨端已读删除一致；按需开启 WSS 443 穿墙降级可用 |
+| **Phase 5：Android / iOS 接入与可选服务端协议统一** | 产出 `.aar` / `.xcframework` 接入移动端；按需让 `server`/`api` 消费 `core/protocol` JVM `.jar` 并补齐精准未读计数与分片幂等 | 三端互发文本/媒体/群聊、跨端已读删除一致；按需开启 WSS 443 穿墙降级可用 |
 
 > **可观测性与安全基线**：`core/engine` 暴露结构化日志与诊断回调（记录连接耗时、退避次数、ACK 延迟、重试次数、无进展分页、缓存命中率与分片重试率），**严禁在日志中打印 Token、消息正文或带签名 URL**。

@@ -236,6 +236,51 @@ public class LocalStorageTest {
             reloadedGap.reconcileContiguousLocalSeq();
             Assert.assertEquals(260L, reloadedGap.getLocalSeq());
             Assert.assertFalse(reloadedGap.hasSeqGap());
+
+            // 7. 验证 syncedSeq == 0 初始化边界：
+            // 7a. 真正新会话首条消息 seq=1 天然满足 1 == 0 + 1 -> 正常推进到 1
+            SessionModel brandNew = new SessionModel();
+            brandNew.setId(3001L);
+            Assert.assertTrue(brandNew.advanceLocalSeqContinuous(1L));
+            Assert.assertEquals(1L, brandNew.getLocalSeq());
+            Assert.assertFalse(brandNew.hasSeqGap());
+
+            // 7b. 新设备/清库后(syncedSeq=0)首次收到老会话实时消息 seq=501 -> 保持 localSeq=0，绝不跳过首屏历史，重启重载后依然触发同步
+            SessionModel freshDeviceSession = new SessionModel();
+            freshDeviceSession.setId(3002L);
+            freshDeviceSession.setUserId(testUid);
+            freshDeviceSession.setReceiverUserId(4004L);
+            freshDeviceSession.setConversationId("S:4004_999999");
+            freshDeviceSession.setDeliveryMethod(DeliveryMethod.SINGLE);
+            freshDeviceSession.setName("悟饭");
+            Assert.assertFalse(freshDeviceSession.advanceLocalSeqContinuous(501L));
+            Assert.assertEquals(0L, freshDeviceSession.getLocalSeq());
+            Assert.assertEquals(501L, freshDeviceSession.getServerMaxSeq());
+            Assert.assertTrue(freshDeviceSession.hasSeqGap());
+            Assert.assertTrue(freshDeviceSession.needsOfflineSync());
+
+            MessageItemModel m501 = new MessageItemModel();
+            m501.setId(70501L);
+            m501.setSessionId(3002L);
+            m501.setSeq(501L);
+            m501.setSenderId(4004L);
+            m501.setReceiverId(testUid);
+            m501.setType(MessageType.TEXT);
+            m501.setDeliveryMethod(DeliveryMethod.SINGLE);
+            m501.setContent("first-realtime-on-fresh-device");
+            m501.setTimestamp(1734000501000L);
+            m501.setStatus(MessageStatus.DELIVERED);
+            db.upsertSessionAsync(freshDeviceSession);
+            db.upsertMessageAsync(m501, freshDeviceSession.getConversationId());
+
+            SessionModel reloadedFresh = db.loadSessions().join().stream()
+                    .filter(s -> Long.valueOf(3002L).equals(s.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            Assert.assertEquals(0L, reloadedFresh.getLocalSeq());
+            Assert.assertEquals(501L, reloadedFresh.getServerMaxSeq());
+            Assert.assertTrue(reloadedFresh.hasSeqGap());
+            Assert.assertTrue(reloadedFresh.needsOfflineSync());
         } finally {
             db.close().join();
             AppSettingsStore.update(s -> s.setCustomDataDir(prevCustomDataDir != null ? prevCustomDataDir : ""));

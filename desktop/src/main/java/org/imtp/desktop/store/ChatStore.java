@@ -1239,6 +1239,7 @@ public class ChatStore implements Observer {
         }
         Set<Long> existingIds = new HashSet<>();
         Set<Long> existingSeqs = new HashSet<>();
+        Map<Long, MessageItemModel> existingSelfByAckId = new HashMap<>();
         for (MessageItemModel m : session.getMessages()) {
             if (m.getId() != null) {
                 existingIds.add(m.getId());
@@ -1246,15 +1247,43 @@ public class ChatStore implements Observer {
             if (m.getSeq() > 0) {
                 existingSeqs.add(m.getSeq());
             }
+            if (m.isSelf() && m.getAckId() != null && m.getAckId() > 0) {
+                existingSelfByAckId.put(m.getAckId(), m);
+            }
         }
         List<MessageItemModel> filtered = new ArrayList<>(candidates.size());
         for (MessageItemModel m : candidates) {
             if (m == null) continue;
             if (m.getId() != null && existingIds.contains(m.getId())) continue;
             if (m.getSeq() > 0 && existingSeqs.contains(m.getSeq())) continue;
+            // 若 ACK 丢失、本人发送的消息先经 HTTP 历史/增量同步回来：按 (sender/self, clientMsgId/ackId) 原地合并到本地记录
+            if (m.isSelf() && m.getAckId() != null && m.getAckId() > 0) {
+                MessageItemModel localPending = existingSelfByAckId.get(m.getAckId());
+                if (localPending != null) {
+                    if (m.getId() != null && m.getId() > 0) {
+                        localPending.setId(m.getId());
+                        existingIds.add(m.getId());
+                    }
+                    if (m.getSeq() > 0) {
+                        localPending.setSeq(m.getSeq());
+                        existingSeqs.add(m.getSeq());
+                    }
+                    localPending.setStatus(MessageStatus.DELIVERED);
+                    PendingAckEntry inFlight = pendingAckMap.remove(m.getAckId());
+                    if (inFlight != null) {
+                        inFlight.cancelTimeout();
+                    }
+                    failedOutboxMap.remove(m.getAckId());
+                    LocalDatabase.getInstance().upsertMessageAsync(localPending, session.getConversationId());
+                    continue;
+                }
+            }
             filtered.add(m);
             if (m.getId() != null) existingIds.add(m.getId());
             if (m.getSeq() > 0) existingSeqs.add(m.getSeq());
+            if (m.isSelf() && m.getAckId() != null && m.getAckId() > 0) {
+                existingSelfByAckId.put(m.getAckId(), m);
+            }
         }
         return filtered;
     }
@@ -1805,6 +1834,9 @@ public class ChatStore implements Observer {
 
             MessageItemModel item = new MessageItemModel();
             item.setId(msgId);
+            if (isSelf && packet.getAckId() > 0) {
+                item.setAckId(packet.getAckId());
+            }
             item.setSeq(incomingSeq);
             item.setSessionId(session.getId());
             item.setSenderId(packet.getSender());
@@ -2183,6 +2215,9 @@ public class ChatStore implements Observer {
         for (MessageInfo info : list) {
             MessageItemModel item = new MessageItemModel();
             item.setId(info.getId());
+            if (info.getClientMsgId() != null && info.getClientMsgId() > 0) {
+                item.setAckId(info.getClientMsgId());
+            }
             item.setSeq(info.getSeq() != null ? info.getSeq() : 0L);
             item.setSessionId(session.getId());
             item.setSenderId(info.getSenderUserId());

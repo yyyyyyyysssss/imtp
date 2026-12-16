@@ -269,12 +269,13 @@ public final class LocalDatabase {
                     long msgMaxTs = rs.getLong("msg_max_ts");
                     m.setLocalMsgCount(msgCount);
                     // 三游标独立校准：
-                    // - localSeq (syncedSeq) 取持久化连续水位与本地消息最大 seq 的较小值，绝不越过未补齐空洞（如 synced=100、消息表有 102）
-                    // - serverMaxSeq (maxKnownSeq) 至少等于本地消息最大 seq，确保重启后 102 > 100 自动触发补洞
+                    // - localSeq (syncedSeq) 仅当持久化连续水位 > 0 时取 min(stored, msg_max_seq)，绝不越过未补齐空洞；
+                    //   若 stored == 0（首次历史同步尚未完成，例如仅落盘了一条实时消息 501），保持 localSeq = 0 触发首屏同步
+                    // - serverMaxSeq (maxKnownSeq) 至少等于本地消息最大 seq，确保重启后 501 > 0 或 102 > 100 自动触发补洞
                     if (msgCount > 0) {
                         long effectiveSynced = storedSyncedSeq > 0
                                 ? Math.min(storedSyncedSeq, Math.max(0L, msgMaxSeq))
-                                : Math.max(0L, msgMaxSeq);
+                                : 0L;
                         m.setLocalSeq(Math.max(0L, effectiveSynced));
                         m.advanceServerMaxSeq(Math.max(0L, msgMaxSeq));
                         m.setLocalLastMsgTime(Math.max(0L, msgMaxTs));

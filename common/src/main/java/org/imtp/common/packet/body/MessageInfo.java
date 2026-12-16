@@ -10,6 +10,7 @@ import org.imtp.common.packet.MessageMetadata;
 public class MessageInfo {
 
     private Long id;
+    private Long clientMsgId;
     private Long senderUserId;
     private Long receiverUserId;
     private String conversationId;

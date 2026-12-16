@@ -4,6 +4,7 @@
 
     <resultMap id="resultMessageInfoMap" type="org.imtp.common.packet.body.MessageInfo">
         <result property="id" column="id"/>
+        <result property="clientMsgId" column="client_msg_id"/>
         <result property="senderUserId" column="sender_user_id"/>
         <result property="receiverUserId" column="receiver_user_id"/>
         <result property="conversationId" column="conversation_id"/>
@@ -34,7 +35,7 @@
     </select>
 
     <select id="findLatestMessageInfoByIds" parameterType="java.util.List" resultMap="resultMessageInfoMap">
-        SELECT t.id, t.conversation_id, t.seq, t.type, t.content, t.content_metadata, t.send_time, u.nickname as name
+        SELECT t.id, t.client_msg_id, t.sender_user_id, t.conversation_id, t.seq, t.type, t.content, t.content_metadata, t.send_time, u.nickname as name
         FROM im_msg t
         LEFT JOIN im_user u on t.sender_user_id = u.id
         WHERE t.id IN

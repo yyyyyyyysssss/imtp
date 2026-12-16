@@ -566,6 +566,7 @@ public class UserSocialServiceImpl implements UserSocialService {
             if (rows != null && !rows.isEmpty()) {
                 boolean hasNext = rows.size() > safeSize;
                 List<MessageInfo> pageList = hasNext ? new ArrayList<>(rows.subList(0, safeSize)) : rows;
+                sanitizeClientMsgId(pageList, uid);
                 PageInfo<MessageInfo> pageInfo = new PageInfo<>();
                 pageInfo.setList(pageList);
                 pageInfo.setPageNum(1);
@@ -611,6 +612,7 @@ public class UserSocialServiceImpl implements UserSocialService {
         if (messageInfos == null || messageInfos.isEmpty()) {
             return PageInfo.of(new ArrayList<>());
         }
+        sanitizeClientMsgId(messageInfos, Long.valueOf(userId));
 
         PageInfo<MessageInfo> messageInfoPageInfo = new PageInfo<>();
         messageInfoPageInfo.setList(messageInfos);
@@ -715,9 +717,11 @@ public class UserSocialServiceImpl implements UserSocialService {
                 return List.of();
             }
             List<MessageInfo> list = messageMapper.findSessionMessagesAfterSeq(uid, session.getId(), conversationId, startSeq, safeLimit);
+            sanitizeClientMsgId(list, uid);
             return list != null ? list : List.of();
         }
         List<MessageInfo> list = messageMapper.findMessagesAfterSeq(conversationId, startSeq, safeLimit);
+        sanitizeClientMsgId(list, null);
         return list != null ? list : List.of();
     }
 
@@ -767,6 +771,7 @@ public class UserSocialServiceImpl implements UserSocialService {
             List<MessageInfo> trimmed = rows == null
                     ? List.of()
                     : (hasMore ? new ArrayList<>(rows.subList(0, effectiveLimit)) : rows);
+            sanitizeClientMsgId(trimmed, uid);
 
             long maxSeq = afterSeq;
             for (MessageInfo m : trimmed) {
@@ -852,8 +857,27 @@ public class UserSocialServiceImpl implements UserSocialService {
             combined.add(targetMsg);
         }
         combined.addAll(newerList);
+        sanitizeClientMsgId(combined, uid);
 
         return new MessageAroundResponse(combined, hasOlder, hasNewer, targetMsg != null, resolvedSeq);
+    }
+
+    /**
+     * 仅对本人发送的消息保留 clientMsgId，供客户端在 ACK 丢失且消息先由 HTTP 同步回来的场景按 (senderId, clientMsgId) 精准合并；
+     * 非本人发送的消息置空，避免泄露其他用户的本地客户端 ID。
+     */
+    private void sanitizeClientMsgId(List<MessageInfo> list, Long viewerUserId) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        for (MessageInfo info : list) {
+            if (info == null) {
+                continue;
+            }
+            if (viewerUserId == null || !viewerUserId.equals(info.getSenderUserId())) {
+                info.setClientMsgId(null);
+            }
+        }
     }
 
     private Session findSessionByConversation(Long userId, String conversationId) {
