@@ -32,17 +32,17 @@ public class LoginService {
 
     public TokenInfo login(Authentication authenticationToken) {
 
-        return login(authenticationToken, false, ClientType.WEB);
+        return login(authenticationToken, ClientType.WEB);
     }
 
-    public TokenInfo login(Authentication authenticationToken, boolean rememberMe, ClientType clientType) {
+    public TokenInfo login(Authentication authenticationToken, ClientType clientType) {
         Authentication authenticate;
         if ((authenticate = SecurityContextHolder.getContext().getAuthentication()) == null || authenticate instanceof AnonymousAuthenticationToken) {
             authenticate = authenticationManager.authenticate(authenticationToken);
         }
         User user = (User) authenticate.getPrincipal();
         //生成token
-        TokenInfo tokenInfo = tokenService.generate(user, clientType, rememberMe);
+        TokenInfo tokenInfo = tokenService.generate(user, clientType);
         String tokenId = tokenInfo.getId();
         user.setTokenId(tokenId);
         //序列化securityContext

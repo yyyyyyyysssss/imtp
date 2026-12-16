@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button, Flex, Tabs, Form, Input, Checkbox, message } from "antd"
+import { Button, Flex, Tabs, Form, Input, message } from "antd"
 import Icon, { UserOutlined, LockOutlined, MobileOutlined, MailOutlined, GithubOutlined, GoogleOutlined, CloseOutlined } from '@ant-design/icons'
 import { MicrosoftOutlined, SelfOutlined } from '../../components/customIcon'
 import OxygenLogo from '../../components/oxygen-logo'
@@ -8,10 +8,10 @@ import './index.less'
 import 'antd/dist/reset.css'
 import TabPane from 'antd/es/tabs/TabPane'
 import { urlParamParse } from '../../utils'
-import { fetchOAuth2ClientConfig, login, loginByOTT, oauth2Login, sendEmailVerificationCode } from '../../api/ApiService'
+import { fetchOAuth2ClientConfig, login, oauth2Login, sendEmailVerificationCode } from '../../api/ApiService'
 import { useDispatch } from 'react-redux';
 import { reset } from '../../redux/slices/chatSlice'
-import { saveToken } from '../../router/AuthProvider'
+import { saveSession } from '../../utils/authSession'
 
 
 const Login = () => {
@@ -43,23 +43,6 @@ const Login = () => {
 
     //其它登录方式回调处理
     useLayoutEffect(() => {
-        const ottLogin = async () => {
-            setLoading(true);
-            try {
-                const data = await loginByOTT(ottToken)
-                loginSuccessHandler(data);
-            } catch (error) {
-                setLoading(false);
-            }
-
-        }
-
-        const ottToken = params.get('ottToken');
-        if (ottToken) {
-            ottLogin()
-            return
-        }
-
         const oauthCodeLogin = async (code, state) => {
             setLoading(true);
             try {
@@ -92,17 +75,6 @@ const Login = () => {
         fetchData()
         dispatch(reset())
     }, []);
-
-    useEffect(() => {
-        const rememberMeToken = localStorage.getItem('rememberMeToken');
-        if (rememberMeToken) {
-            const rememberMeStr = atob(rememberMeToken);
-            const loginInfoArray = rememberMeStr.split(":");
-            form.setFieldsValue({
-                username: loginInfoArray[0]
-            })
-        }
-    }, [form])
 
     const emailVerification = (_, val) => {
         if (loginMethod === "1") {
@@ -214,16 +186,14 @@ const Login = () => {
                 username: values.username,
                 credential: values.password,
                 loginType: 'NORMAL',
-                clientType: window.electronAPI ? 'PC' : 'WEB',
-                rememberMe: values.rememberMe ? 1 : null
+                clientType: 'WEB'
             }
         } else {
             loginRequest = {
                 username: values.email,
                 credential: values.verificationCode,
                 loginType: 'EMAIL',
-                clientType: window.electronAPI ? 'PC' : 'WEB',
-                rememberMe: values.rememberMe ? 1 : null
+                clientType: 'WEB'
             }
         }
         setLoading(true);
@@ -244,13 +214,10 @@ const Login = () => {
 
     const loginSuccessHandler = async (data) => {
         setLoading(false)
-        saveToken(data)
-        //oauth授权码登录跳转
+        saveSession(data)
+        //oauth授权码登录跳转（浏览器自动携带 HttpOnly Cookie）
         if (params.get('target')) {
-            const urlObj = new URL(params.get('target'));
-            urlObj.searchParams.set('access_token', data.accessToken);
-            const target = urlObj.toString();
-            window.location.href = target;
+            window.location.href = params.get('target');
         } else {
             if (window.electronAPI) {
                 await window.electronAPI.loginSuccess()
@@ -337,9 +304,6 @@ const Login = () => {
                                 </TabPane>
                             </Tabs>
                             <Form.Item>
-                                <Form.Item name="rememberMe" valuePropName="checked" initialValue={true} noStyle>
-                                    <Checkbox className='no-drag'>记住密码</Checkbox>
-                                </Form.Item>
                                 <a className="login-form-forgot no-drag" style={{ float: 'right' }} href="/">
                                     忘记密码 ？
                                 </a>

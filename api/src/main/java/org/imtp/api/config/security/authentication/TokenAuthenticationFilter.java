@@ -9,9 +9,12 @@ import org.imtp.api.config.security.RedisSecurityContextRepository;
 import org.imtp.api.enums.TokenType;
 import org.imtp.api.config.security.TokenService;
 import org.imtp.api.utils.PayloadInfo;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -27,13 +30,20 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
 
     private TokenService tokenService;
 
+    private final RequestMatcher refreshEndpointMatcher;
+
     public TokenAuthenticationFilter(BearerTokenResolver bearerTokenResolver,TokenService tokenService){
         this.bearerTokenResolver = bearerTokenResolver;
         this.tokenService = tokenService;
+        this.refreshEndpointMatcher = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/refreshToken");
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+        if (this.refreshEndpointMatcher.matches(request)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
         //已授权的接口直接放行
         SecurityContext securityContext = SecurityContextHolder.getContext();
         if (securityContext != null && securityContext.getAuthentication() != null && securityContext.getAuthentication().isAuthenticated()){

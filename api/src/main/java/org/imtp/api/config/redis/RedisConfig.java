@@ -6,13 +6,9 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.lettuce.core.api.StatefulConnection;
 import jakarta.annotation.Resource;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
-import org.imtp.api.config.security.RequestUrlAuthority;
 import org.imtp.api.config.security.authentication.email.EmailAuthenticationToken;
-import org.imtp.api.config.security.authentication.ott.OneTimeTokenAuthenticationTokenMixin;
 import org.imtp.api.config.security.authentication.refreshtoken.RefreshAuthenticationToken;
 import org.imtp.api.config.security.oauth2.OAuthClientAuthenticationToken;
-import org.imtp.api.context.TenantContext;
-import org.imtp.api.domain.entity.AuthorityUrl;
 import org.imtp.api.domain.entity.User;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
@@ -30,7 +26,6 @@ import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSeriali
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
-import org.springframework.security.authentication.ott.OneTimeTokenAuthenticationToken;
 import org.springframework.security.jackson2.CoreJackson2Module;
 import org.springframework.security.web.jackson2.WebServletJackson2Module;
 
@@ -168,12 +163,9 @@ public class RedisConfig{
         objectMapper.registerModules(new CoreJackson2Module());
         objectMapper.registerModule(new WebServletJackson2Module());
         objectMapper.registerModule(new JavaTimeModule());
-        objectMapper.addMixIn(RequestUrlAuthority.class, RequestUrlAuthority.RequestUrlAuthorityMixin.class);
-        objectMapper.addMixIn(AuthorityUrl.class, AuthorityUrl.AuthorityUrlMixin.class);
         objectMapper.addMixIn(OAuthClientAuthenticationToken.class, OAuthClientAuthenticationToken.OAuthClientAuthenticationTokenMixin.class);
         objectMapper.addMixIn(EmailAuthenticationToken.class, EmailAuthenticationToken.EmailAuthenticationTokenMixin.class);
         objectMapper.addMixIn(RefreshAuthenticationToken.class, RefreshAuthenticationToken.RefreshAuthenticationTokenMixin.class);
-        objectMapper.addMixIn(OneTimeTokenAuthenticationToken.class, OneTimeTokenAuthenticationTokenMixin.class);
         objectMapper.addMixIn(User.class, User.UserMixin.class);
         return new GenericJackson2JsonRedisSerializer(objectMapper);
     }
@@ -197,10 +189,7 @@ public class RedisConfig{
         return RedisCacheConfiguration
                 .defaultCacheConfig()
                 .entryTtl(duration) // 默认1小时过期
-                .computePrefixWith(cacheName -> {
-                    Long tenantId = TenantContext.getTenantId();
-                    return applicationName + ":" + tenantId + ":" + cacheName + ":";
-                })
+                .computePrefixWith(cacheName -> applicationName + ":" + cacheName + ":")
                 .serializeKeysWith(RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()))
                 .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(genericJackson2JsonRedisSerializer))
                 .disableCachingNullValues();// 关闭缓存null

@@ -1,7 +1,5 @@
 package org.imtp.api.config.security;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
@@ -13,12 +11,10 @@ import org.imtp.api.config.security.authentication.*;
 import org.imtp.api.config.security.authentication.apikey.ApikeyAuthenticationProvider;
 import org.imtp.api.config.security.authentication.apikey.SeparatorAntPathRequestMatcher;
 import org.imtp.api.config.security.authentication.email.EmailAuthenticationProvider;
-import org.imtp.api.config.security.authentication.ott.MagicLinkOneTimeTokenGenerationSuccessHandler;
 import org.imtp.api.config.security.authentication.refreshtoken.RefreshAuthenticationProvider;
 import org.imtp.api.config.security.authentication.refreshtoken.RefreshTokenAuthenticationFilter;
 import org.imtp.api.config.security.authentication.refreshtoken.RefreshTokenServices;
 import org.imtp.api.config.security.authorization.PathVariableGuard;
-import org.imtp.api.config.security.authorization.RequestPathAuthorizationManager;
 import org.imtp.api.config.security.oauth2.JwtGrantedScopeAuthoritiesConverter;
 import org.imtp.api.config.security.oauth2.OAuth2BearerTokenResolver;
 import org.imtp.api.config.security.oauth2.OAuthClientAuthenticationProvider;
@@ -30,13 +26,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.RememberMeAuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
-import org.springframework.security.authentication.ott.JdbcOneTimeTokenService;
-import org.springframework.security.authentication.ott.OneTimeTokenAuthenticationProvider;
-import org.springframework.security.authentication.ott.OneTimeTokenService;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
@@ -54,12 +45,10 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
-import org.springframework.security.web.authentication.RememberMeServices;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
 import org.springframework.security.web.authentication.logout.LogoutFilter;
 import org.springframework.security.web.authentication.preauth.RequestHeaderAuthenticationFilter;
-import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
-import org.springframework.security.web.authentication.rememberme.TokenBasedRememberMeServices;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.header.HeaderWriterFilter;
 import org.springframework.web.cors.CorsConfiguration;
@@ -67,7 +56,6 @@ import org.springframework.web.cors.CorsConfiguration;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /**
  * @Description
@@ -94,9 +82,6 @@ public class SecurityConfig {
     private RedisTemplate<String, SecurityContext> authRedisTemplate;
 
     @Resource
-    private JdbcTemplate jdbcTemplate;
-
-    @Resource
     private PathVariableGuard pathVariableGuard;
 
     @Bean
@@ -108,9 +93,10 @@ public class SecurityConfig {
                 //跨域支持
                 .cors(cors -> cors.configurationSource(cs -> {
                     CorsConfiguration configuration = new CorsConfiguration();
-                    configuration.setAllowedOrigins(List.of("*"));
+                    configuration.setAllowedOriginPatterns(List.of("*"));
                     configuration.setAllowedMethods(List.of("*"));
                     configuration.setAllowedHeaders(List.of("*"));
+                    configuration.setAllowCredentials(true);
                     return configuration;
                 }))
                 .anonymous(Customizer.withDefaults())
@@ -130,8 +116,6 @@ public class SecurityConfig {
                             .requestMatchers(securityProperties.getAuthorize().getPermit().toArray(new String[0])).permitAll()
                             //允许所有异步请求
                             .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
-                            //只需要通过身份认证就能访问的路径
-                            .requestMatchers(securityProperties.getAuthorize().getAuthenticated().toArray(new String[0])).authenticated()
                             //基于请求头apikey授权
                             .requestMatchers(securityProperties.requestHeadAuthenticationPath()).hasAuthority(ApikeyAuthenticationProvider.APIKEY_ROLE_CODE)
                             //基于用户id路径参数的授权（兼容 /api/social/userMessage/{userId}/sync 等子路径）
@@ -139,30 +123,11 @@ public class SecurityConfig {
                             .access((authentication, context) -> new AuthorizationDecision(
                                     pathVariableGuard.checkUserId(authentication.get(),context.getVariables().get("userId"))
                             ))
-                            //必须校验权限的路径
-                            .anyRequest().access(requestPathAuthorizationManager());
-                })
-                //记住我
-                .rememberMe(rememberMe -> rememberMe.rememberMeServices(rememberMeServices()))
-                //一次性令牌
-                .oneTimeTokenLogin((ott) -> {
-                    //生成一次性令牌的路径
-                    ott.tokenGeneratingUrl("/ott/generate");
-                    //登录处理路径
-                    ott.loginProcessingUrl("/login/ott");
-                    //禁用默认提交页面
-                    ott.showDefaultSubmitPage(false);
-                    //令牌生成以及存储
-                    ott.tokenService(oneTimeTokenService());
-                    //令牌生成成功处理器
-                    ott.tokenGenerationSuccessHandler(new MagicLinkOneTimeTokenGenerationSuccessHandler(securityProperties.getLoginPage()));
+                            //其余路径只需要通过身份认证即可访问
+                            .anyRequest().authenticated();
                 })
                 //该过滤器解析token并校验通过后由SecurityContextHolderFilter过滤器加载SecurityContext
                 .addFilterBefore(tokenAuthenticationFilter(tokenService(securityContextStore()),bearerTokenResolver()), SecurityContextHolderFilter.class)
-                // 用于文件访问的过滤器
-                .addFilterBefore(fileCookieAuthenticationFilter(tokenService(securityContextStore())), SecurityContextHolderFilter.class)
-                //记住我过滤器
-                .addFilterBefore(rememberMeFilter(authenticationManager(http),rememberMeServices()), UsernamePasswordAuthenticationFilter.class)
                 //刷新token过滤器
                 .addFilterAfter(refreshTokenAuthenticationFilter(authenticationManager(http),bearerTokenResolver(),refreshTokenServices(tokenService(securityContextStore()))), UsernamePasswordAuthenticationFilter.class)
                 //基于请求头apikey认证的过滤器
@@ -189,10 +154,6 @@ public class SecurityConfig {
                 .authenticationProvider(emailAuthenticationProvider())
                 //用于使用三方登录的身份认证
                 .authenticationProvider(oAuthClientAuthenticationProvider())
-                //记住我身份认证
-                .authenticationProvider(rememberMeAuthenticationProvider())
-                //一次性令牌认证
-                .authenticationProvider(oneTimeTokenAuthenticationProvider())
                 //刷新token
                 .authenticationProvider(refreshAuthenticationProvider())
                 //基于apikey认证
@@ -225,19 +186,6 @@ public class SecurityConfig {
         OAuthClientAuthenticationProvider oAuthClientAuthenticationProvider = new OAuthClientAuthenticationProvider();
         oAuthClientAuthenticationProvider.setUserDetailsService(userService);
         return oAuthClientAuthenticationProvider;
-    }
-
-    //基于请求路径的权限管理器
-    @Bean
-    public RequestPathAuthorizationManager requestPathAuthorizationManager() {
-
-        return new RequestPathAuthorizationManager(permissionCache());
-    }
-
-    @Bean
-    public FileCookieAuthenticationFilter fileCookieAuthenticationFilter(TokenService tokenService){
-
-        return new FileCookieAuthenticationFilter(tokenService);
     }
 
     //token过滤器
@@ -307,16 +255,7 @@ public class SecurityConfig {
     @Bean
     public LogoutFilter logoutFilter() {
 
-        return new LogoutFilter(new CustomLogoutSuccessHandler(permissionCache()),logoutService);
-    }
-
-    // 用于缓存权限校验的结果
-    @Bean
-    public Cache<String, Boolean> permissionCache(){
-        return Caffeine.newBuilder()
-                .expireAfterWrite(60, TimeUnit.MINUTES)
-                .maximumSize(50000)
-                .build();
+        return new LogoutFilter(new HttpStatusReturningLogoutSuccessHandler(), logoutService);
     }
 
     //密码加密  调试使用 生产环境使用BCryptPasswordEncoder
@@ -324,38 +263,6 @@ public class SecurityConfig {
     public PasswordEncoder passwordEncoder() {
         return NoOpPasswordEncoder.getInstance();
     }
-
-    //记住我
-    @Bean
-    public RememberMeAuthenticationFilter rememberMeFilter(AuthenticationManager authenticationManager,RememberMeServices rememberMeServices) {
-
-        return new RememberMeAuthenticationFilter(authenticationManager, rememberMeServices);
-    }
-
-    @Bean
-    public RememberMeServices rememberMeServices() {
-        String secretKey = securityProperties.getRememberMe().getSecretKey();
-        return new TokenBasedRememberMeServices(secretKey, userService, TokenBasedRememberMeServices.RememberMeTokenAlgorithm.SHA256);
-    }
-
-    @Bean
-    public RememberMeAuthenticationProvider rememberMeAuthenticationProvider() {
-        String secretKey = securityProperties.getRememberMe().getSecretKey();
-        return new RememberMeAuthenticationProvider(secretKey);
-    }
-
-    //一次性令牌
-    //使用数据库存储
-    @Bean
-    public OneTimeTokenService oneTimeTokenService() {
-        return new JdbcOneTimeTokenService(jdbcTemplate);
-    }
-
-    @Bean
-    public OneTimeTokenAuthenticationProvider oneTimeTokenAuthenticationProvider() {
-        return new OneTimeTokenAuthenticationProvider(oneTimeTokenService(),userService);
-    }
-
 
     //  oauth2 资源服务器
 

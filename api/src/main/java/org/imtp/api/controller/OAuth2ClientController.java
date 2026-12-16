@@ -1,7 +1,10 @@
 package org.imtp.api.controller;
 
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.imtp.api.config.security.AuthCookieUtils;
+import org.imtp.api.config.security.SecurityProperties;
 import org.imtp.common.response.Result;
 import org.imtp.common.response.ResultGenerator;
 import org.imtp.api.config.security.oauth2.GithubProperties;
@@ -43,6 +46,9 @@ public class OAuth2ClientController {
 
     @Resource
     private OAuth2ClientService oAuth2ClientService;
+
+    @Resource
+    private SecurityProperties securityProperties;
 
     @GetMapping("/other/config")
     public Result<?> otherConfig(){
@@ -94,7 +100,7 @@ public class OAuth2ClientController {
     }
 
     @GetMapping("/other/login")
-    public Result<?> otherLogin(@RequestParam("code") String code, @RequestParam("state") String state){
+    public Result<?> otherLogin(@RequestParam("code") String code, @RequestParam("state") String state, HttpServletResponse response){
         TokenInfo tokenInfo = null;
         switch (state){
             case "Self" :
@@ -112,14 +118,14 @@ public class OAuth2ClientController {
             default:
                 throw new UnsupportedOperationException("no support login method");
         }
-        return ResultGenerator.ok(tokenInfo);
+        return ResultGenerator.ok(AuthCookieUtils.applyWebAuthCookiesIfNeeded(response, tokenInfo, securityProperties));
     }
 
     @GetMapping("/self/login")
-    public Result<?> selfLogin(@RequestParam("code") String code){
+    public Result<?> selfLogin(@RequestParam("code") String code, HttpServletResponse response){
         log.info("self authorization code:{}",code);
         TokenInfo tokenInfo = oAuth2ClientService.selfLogin(code);
-        return ResultGenerator.ok(tokenInfo);
+        return ResultGenerator.ok(AuthCookieUtils.applyWebAuthCookiesIfNeeded(response, tokenInfo, securityProperties));
     }
 
     @GetMapping("/oidc/logout")
@@ -130,26 +136,26 @@ public class OAuth2ClientController {
 
     //使用github登录
     @GetMapping("/github/login")
-    public Result<?> githubLogin(@RequestParam("code") String code){
+    public Result<?> githubLogin(@RequestParam("code") String code, HttpServletResponse response){
         log.info("github authorization code:{}",code);
         TokenInfo tokenInfo = oAuth2ClientService.githubLogin(code);
-        return ResultGenerator.ok(tokenInfo);
+        return ResultGenerator.ok(AuthCookieUtils.applyWebAuthCookiesIfNeeded(response, tokenInfo, securityProperties));
     }
 
     //使用google登录
     @GetMapping("/google/login")
-    public Result<?> googleLogin(@RequestParam("code") String code) {
+    public Result<?> googleLogin(@RequestParam("code") String code, HttpServletResponse response) {
         log.info("google authorization code:{}",code);
         TokenInfo tokenInfo = oAuth2ClientService.googleLogin(code);
-        return ResultGenerator.ok(tokenInfo);
+        return ResultGenerator.ok(AuthCookieUtils.applyWebAuthCookiesIfNeeded(response, tokenInfo, securityProperties));
     }
 
     //使用microsoft登录
     @GetMapping("/microsoft/login")
-    public Result<?> microsoftLogin(@RequestParam("code") String code) {
+    public Result<?> microsoftLogin(@RequestParam("code") String code, HttpServletResponse response) {
         log.info("microsoft authorization code:{}",code);
         TokenInfo tokenInfo = oAuth2ClientService.microsoftLogin(code);
-        return ResultGenerator.ok(tokenInfo);
+        return ResultGenerator.ok(AuthCookieUtils.applyWebAuthCookiesIfNeeded(response, tokenInfo, securityProperties));
     }
 
 }

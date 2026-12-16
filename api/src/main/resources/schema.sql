@@ -2,25 +2,6 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- ----------------------------
--- Table structure for im_authority
--- ----------------------------
-DROP TABLE IF EXISTS `im_authority`;
-CREATE TABLE `im_authority`  (
-                                 `id` bigint NOT NULL,
-                                 `parent_id` bigint NULL DEFAULT NULL COMMENT '父节点id',
-                                 `root_id` bigint NULL DEFAULT NULL COMMENT '根节点id',
-                                 `code` varchar(48) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '权限编码',
-                                 `name` varchar(48) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '权限名称',
-                                 `type` varchar(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '权限类型',
-                                 `urls` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL COMMENT '权限所属url',
-                                 `icon` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '图标',
-                                 `create_time` datetime NULL DEFAULT NULL COMMENT '创建时间',
-                                 `update_time` datetime NULL DEFAULT NULL COMMENT '更新时间',
-                                 PRIMARY KEY (`id`) USING BTREE,
-                                 INDEX `tree_idx`(`parent_id` ASC, `root_id` ASC) USING BTREE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
-
--- ----------------------------
 -- Table structure for im_files
 -- ----------------------------
 DROP TABLE IF EXISTS `im_files`;
@@ -101,41 +82,6 @@ CREATE TABLE `im_conversation_seq` (
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
--- Table structure for im_offline_msg
--- ----------------------------
-DROP TABLE IF EXISTS `im_offline_msg`;
-CREATE TABLE `im_offline_msg`  (
-                                   `id` bigint NOT NULL,
-                                   `msg_id` bigint NULL DEFAULT NULL COMMENT '关联消息id',
-                                   `user_id` bigint NULL DEFAULT NULL COMMENT '关联用户id',
-                                   `state` tinyint(1) NULL DEFAULT NULL COMMENT '消息状态 0 待推送 1 已推送',
-                                   PRIMARY KEY (`id`) USING BTREE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
-
--- ----------------------------
--- Table structure for im_role
--- ----------------------------
-DROP TABLE IF EXISTS `im_role`;
-CREATE TABLE `im_role`  (
-                            `id` bigint NOT NULL,
-                            `code` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '角色编码',
-                            `name` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '角色名称',
-                            `create_time` datetime NULL DEFAULT NULL COMMENT '创建时间',
-                            PRIMARY KEY (`id`) USING BTREE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
-
--- ----------------------------
--- Table structure for im_role_authority
--- ----------------------------
-DROP TABLE IF EXISTS `im_role_authority`;
-CREATE TABLE `im_role_authority`  (
-                                      `id` bigint NOT NULL,
-                                      `role_id` bigint NOT NULL COMMENT '关联角色id',
-                                      `authority_id` bigint NOT NULL COMMENT '关联权限id',
-                                      PRIMARY KEY (`id`) USING BTREE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
-
--- ----------------------------
 -- Table structure for im_session
 -- ----------------------------
 DROP TABLE IF EXISTS `im_session`;
@@ -205,18 +151,6 @@ CREATE TABLE `im_user_msg_box`  (
                                     INDEX `user_session_idx`(`user_id` ASC, `session_id` ASC) USING BTREE,
                                     INDEX `idx_user_session_msg`(`user_id` ASC, `session_id` ASC, `msg_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
--- Table structure for im_user_role
--- ----------------------------
-DROP TABLE IF EXISTS `im_user_role`;
-CREATE TABLE `im_user_role`  (
-                                 `id` bigint NOT NULL,
-                                 `user_id` bigint NOT NULL COMMENT '关联用户id',
-                                 `role_id` bigint NOT NULL COMMENT '关联角色id',
-                                 PRIMARY KEY (`id`) USING BTREE,
-                                 INDEX `user_id_idx`(`user_id` ASC) USING BTREE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------
 -- Table structure for oauth2_authorization
@@ -291,68 +225,4 @@ CREATE TABLE `oauth2_registered_client`  (
                                              PRIMARY KEY (`id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
--- ----------------------------
--- Table structure for one_time_tokens
--- ----------------------------
-DROP TABLE IF EXISTS `one_time_tokens`;
-CREATE TABLE `one_time_tokens`  (
-                                    `token_value` varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
-                                    `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
-                                    `expires_at` timestamp NOT NULL,
-                                    PRIMARY KEY (`token_value`) USING BTREE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = Dynamic;
-
 SET FOREIGN_KEY_CHECKS = 1;
-
-    -- ----------------------------
--- Table structure for tenant
--- ----------------------------
-DROP TABLE IF EXISTS `tenant`;
-CREATE TABLE `tenant` (
-                          `id` bigint NOT NULL,
-                          `tenant_code` varchar(32) COLLATE utf8mb4_general_ci NOT NULL COMMENT '租户编码，系统内唯一',
-                          `tenant_name` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '租户名称',
-                          `contact_name` varchar(32) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '联系人姓名',
-                          `contact_phone` varchar(24) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '联系人邮箱',
-                          `contact_email` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '联系人邮箱',
-                          `builtin` tinyint(1) DEFAULT '0' COMMENT '是否内置租户 0-否 1-是',
-                          `logo` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '图标',
-                          `status` varchar(12) COLLATE utf8mb4_general_ci NOT NULL COMMENT '租户状态（PENDING: 待启用，ACTIVE: 使用中，DISABLED: 已停用，EXPIRED: 已过期）',
-                          `expire_time` datetime DEFAULT NULL COMMENT '租户过期时间，NULL 表示永久有效',
-                          `remark` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '备注',
-                          `create_time` datetime DEFAULT NULL COMMENT '创建时间',
-                          `create_by` bigint DEFAULT NULL COMMENT '创建人',
-                          `update_time` datetime DEFAULT NULL COMMENT '最后修改时间',
-                          `update_by` bigint DEFAULT NULL COMMENT '最后修改人',
-                          `is_deleted` tinyint(1) NOT NULL DEFAULT '0' COMMENT '逻辑删除标志：0=未删除，1=已删除',
-                          PRIMARY KEY (`id`),
-                          UNIQUE KEY `tenant_code_idx` (`tenant_code`) USING BTREE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
--- ----------------------------
--- Table structure for tenant_user
--- ----------------------------
-DROP TABLE IF EXISTS `tenant_user`;
-CREATE TABLE `tenant_user` (
-                               `id` bigint NOT NULL,
-                               `tenant_id` bigint NOT NULL COMMENT '租户id',
-                               `user_id` bigint NOT NULL COMMENT '用户id',
-                               PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
-
--- ----------------------------
--- Table structure for im_user_2fa
--- ----------------------------
-CREATE TABLE `im_user_2fa` (
-                               `id` bigint NOT NULL,
-                               `user_id` bigint NOT NULL COMMENT '用户id',
-                               `username` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '用户账号',
-                               `type` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT '类型 TOTP、SMS',
-                               `secret` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '密钥',
-                               `enabled` tinyint(1) NOT NULL DEFAULT '1' COMMENT '是否启用',
-                               `create_time` datetime DEFAULT NULL,
-                               `update_time` datetime DEFAULT NULL,
-                               PRIMARY KEY (`id`),
-                               KEY `user_id_idx` (`user_id`) USING BTREE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

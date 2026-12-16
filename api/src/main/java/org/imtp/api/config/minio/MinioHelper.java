@@ -8,15 +8,20 @@ import io.minio.http.Method;
 import io.minio.messages.Part;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.OkHttpClient;
 import org.imtp.api.config.exception.MinioException;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
+import java.io.EOFException;
+import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -33,6 +38,11 @@ public class MinioHelper extends MinioAsyncClient {
 
     @Resource
     private MinioConfig minioConfig;
+
+    @Resource
+    private OkHttpClient minioOkHttpClient;
+
+    private static final int READ_RETRY_MAX_ATTEMPTS = 3;
 
     //去除首尾的双引号
     private String etagRegex = "^\"|\"$";
@@ -124,13 +134,13 @@ public class MinioHelper extends MinioAsyncClient {
     }
 
     public StatObjectResponse statObject(String bucketName,String objectName){
+        StatObjectArgs statObjectArgs = StatObjectArgs
+                .builder()
+                .bucket(bucketName)
+                .object(objectName)
+                .build();
         try {
-            StatObjectArgs statObjectArgs = StatObjectArgs
-                    .builder()
-                    .bucket(bucketName)
-                    .object(objectName)
-                    .build();
-            return minioClient.statObject(statObjectArgs);
+            return executeReadWithRetry("statObject", () -> minioClient.statObject(statObjectArgs));
         } catch (Exception e) {
             log.error("statObject error: ", e);
             throw new MinioException("获取对象状态异常");
@@ -190,11 +200,49 @@ public class MinioHelper extends MinioAsyncClient {
         }
         GetObjectArgs getObjectArgs = builder.build();
         try {
-            return minioClient.getObject(getObjectArgs);
+            return executeReadWithRetry("download", () -> minioClient.getObject(getObjectArgs));
         } catch (Exception e) {
             log.error("download error: ", e);
             throw new MinioException(e.getMessage());
         }
+    }
+
+    private <T> T executeReadWithRetry(String action, Callable<T> actionCall) throws Exception {
+        Exception lastException = null;
+        for (int attempt = 1; attempt <= READ_RETRY_MAX_ATTEMPTS; attempt++) {
+            try {
+                return actionCall.call();
+            } catch (Exception e) {
+                lastException = e;
+                if (attempt < READ_RETRY_MAX_ATTEMPTS && isTransientConnectionError(e)) {
+                    log.warn("minio {} transient connection error (attempt {}/{}): {}, evicting idle connections and retrying",
+                            action, attempt, READ_RETRY_MAX_ATTEMPTS, e.getMessage());
+                    minioOkHttpClient.connectionPool().evictAll();
+                    continue;
+                }
+                throw e;
+            }
+        }
+        throw lastException;
+    }
+
+    private boolean isTransientConnectionError(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof SocketException || current instanceof EOFException) {
+                return true;
+            }
+            if (current instanceof IOException) {
+                String msg = current.getMessage();
+                if (msg != null && (msg.contains("Connection reset")
+                        || msg.contains("unexpected end of stream")
+                        || msg.contains("Broken pipe"))) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     public String generateTemporaryAccessUrl(String name, Duration duration) throws MinioException{

@@ -5,14 +5,14 @@ import { Provider } from 'react-redux';
 import store from './redux/store';
 import { RouterProvider } from 'react-router-dom';
 import { useEffect } from 'react';
-import { clearToken } from './router/AuthProvider';
+import { clearSession } from './utils/authSession';
 import { ThemeProvider } from './context/ThemeContext';
 
 function App() {
   useEffect(() => {
     if (window.electronAPI) {
       window.electronAPI.onQuit(() => {
-        clearToken();
+        clearSession();
       });
     }
   }, []);

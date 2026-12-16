@@ -14,7 +14,6 @@ import org.imtp.api.utils.JwtUtils;
 import org.imtp.api.utils.PayloadInfo;
 import org.imtp.common.enums.ClientType;
 import org.springframework.security.crypto.codec.Utf8;
-import org.springframework.security.web.authentication.rememberme.TokenBasedRememberMeServices;
 
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -42,21 +41,16 @@ public class JWTTokenService implements TokenService {
     }
 
     @Override
-    public TokenInfo generate(User user, ClientType clientType, boolean rememberMe) {
+    public TokenInfo generate(User user, ClientType clientType) {
         Long userId = user.getId();
         String accessToken = generateAccessToken(userId,clientType);
         String refreshToken = generateRefreshToken(userId,clientType);
-        String rememberMeToken = null;
-        if(rememberMe){
-            rememberMeToken = generateRememberMeToken(user.getUsername(), user.getPassword());
-        }
         PayloadInfo payloadInfo = JwtUtils.extractPayloadInfo(accessToken);
         TokenInfo token = TokenInfo.builder()
                 .id(payloadInfo.getId())
                 .userId(userId)
                 .accessToken(accessToken)
                 .refreshToken(refreshToken)
-                .rememberMeToken(rememberMeToken)
                 .expiration(payloadInfo.getExpiration())
                 .clientType(clientType)
                 .build();
@@ -218,28 +212,6 @@ public class JWTTokenService implements TokenService {
                         Long.toString(expiration),
                         clientType.name(),
                         RefreshTokenServices.RefreshTokenAlgorithm.SHA256.name(),
-                        encryptStr
-                )
-        );
-    }
-
-    private String generateRememberMeToken(String username,String password){
-        Long configExpiration = securityProperties.getRememberMe().getExpiration();
-        long timestamp = configExpiration * 1000;
-        long expiration = System.currentTimeMillis() + timestamp;
-        String encryptStr = EncryptUtils.sha256(
-                String.join(":",
-                        username,
-                        Long.toString(expiration),
-                        password,
-                        securityProperties.getRememberMe().getSecretKey()
-                )
-        );
-        return EncryptUtils.base64Encode(
-                String.join(":",
-                        username,
-                        Long.toString(expiration),
-                        TokenBasedRememberMeServices.RememberMeTokenAlgorithm.SHA256.name(),
                         encryptStr
                 )
         );

@@ -31,6 +31,4 @@ public class LoginVO {
 
     private Long expiration;
 
-    private String rememberMeToken;
-
 }

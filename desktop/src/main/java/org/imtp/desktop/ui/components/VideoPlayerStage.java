@@ -1,6 +1,11 @@
 package org.imtp.desktop.ui.components;
 
+import javafx.animation.Animation;
+import javafx.animation.Interpolator;
+import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
+import javafx.animation.RotateTransition;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
@@ -18,8 +23,11 @@ import javafx.scene.media.Media;
 import javafx.scene.media.MediaPlayer;
 import javafx.scene.media.MediaView;
 import javafx.scene.paint.Color;
+import javafx.scene.shape.Arc;
+import javafx.scene.shape.ArcType;
 import javafx.scene.shape.Circle;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.shape.StrokeLineCap;
 import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Popup;
@@ -32,6 +40,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.imtp.desktop.component.OKHttpClientHelper;
+import org.imtp.desktop.media.LocalMediaProxy;
 import org.imtp.desktop.media.MediaCache;
 import org.imtp.desktop.media.VideoMetadataExtractor;
 import org.imtp.desktop.ui.ThemeManager;
@@ -81,18 +90,27 @@ public final class VideoPlayerStage {
             }
         }
 
-        boolean fromLocalCache = MediaCache.getCachedVideoFile(videoUrl) != null;
-        String playableUri = MediaCache.resolvePlayableVideoUri(videoUrl);
+        Path existingCached = MediaCache.getCachedVideoFile(videoUrl);
+        boolean fromLocalCache = existingCached != null;
 
         final MediaPlayer[] playerHolder = new MediaPlayer[1];
+        final String[] proxyUriHolder = new String[1];
+        final boolean[] closed = {false};
         final boolean[] maximized = {false};
         final double[] restoreBounds = new double[4];
         final int[] rateIdx = {2}; // 1.0x
         final boolean[] looping = {false};
         final boolean[] ended = {false};
         final boolean[] seeking = {false};
+        final boolean[] userPaused = {false};
+        final boolean[] hasError = {false};
+        final boolean[] playerReady = {false};
+        final boolean[] playbackStarted = {false};
+        final long[] lastAutoPlayAttemptMs = {0L};
         final double[] totalDurationSec = {0.0};
         final double[] currentProgress = {0.0}; // 0.0 ~ 1.0
+        final double[] playerBufferProgress = {fromLocalCache ? 1.0 : 0.0}; // 播放器流缓冲进度 0.0 ~ 1.0
+        final double[] diskCacheProgress = {fromLocalCache ? 1.0 : 0.0};    // 磁盘缓存进度 0.0 ~ 1.0
         final double[] volumeValue = {0.85};
         final double[] lastNonZeroVolume = {0.85};
 
@@ -109,12 +127,62 @@ public final class VideoPlayerStage {
         mediaView.setPreserveRatio(true);
         mediaView.setManaged(false); // 关键：脱离 BorderPane 首选尺寸反馈环，缩放/还原永不撑破底栏
 
-        Label statusLabel = new Label("正在缓冲视频...");
+        // 错误或操作提示胶囊（默认隐藏，仅用于错误提示或保存成功 Toast，不再展示缓存百分比）
+        Label statusLabel = new Label();
         statusLabel.getStyleClass().add("ox-media-pending-label");
         HBox statusPill = new HBox(statusLabel);
         statusPill.getStyleClass().add("ox-media-pending-pill");
         statusPill.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         statusPill.setMouseTransparent(true);
+        statusPill.setVisible(false);
+
+        // 视频中央纯加载动画（环形旋转加载指示器，无百分比文字，底部进度条负责展示缓存进度）
+        Circle spinnerTrack = new Circle(14);
+        spinnerTrack.setFill(Color.TRANSPARENT);
+        spinnerTrack.setStroke(Color.rgb(255, 255, 255, 0.24));
+        spinnerTrack.setStrokeWidth(2.8);
+
+        Arc spinnerArc = new Arc(0, 0, 14, 14, 90, 105);
+        spinnerArc.setType(ArcType.OPEN);
+        spinnerArc.setFill(Color.TRANSPARENT);
+        spinnerArc.setStroke(Color.WHITE);
+        spinnerArc.setStrokeWidth(2.8);
+        spinnerArc.setStrokeLineCap(StrokeLineCap.ROUND);
+
+        Pane spinnerRing = new Pane(spinnerTrack, spinnerArc);
+        spinnerRing.setMinSize(32, 32);
+        spinnerRing.setPrefSize(32, 32);
+        spinnerRing.setMaxSize(32, 32);
+        spinnerTrack.setCenterX(16);
+        spinnerTrack.setCenterY(16);
+        spinnerArc.setCenterX(16);
+        spinnerArc.setCenterY(16);
+
+        RotateTransition spinnerAnim = new RotateTransition(Duration.millis(880), spinnerRing);
+        spinnerAnim.setByAngle(360);
+        spinnerAnim.setCycleCount(Animation.INDEFINITE);
+        spinnerAnim.setInterpolator(Interpolator.LINEAR);
+
+        StackPane loadingOverlay = new StackPane(spinnerRing);
+        loadingOverlay.getStyleClass().add("ox-video-loading-badge");
+        loadingOverlay.setMinSize(54, 54);
+        loadingOverlay.setMaxSize(54, 54);
+        loadingOverlay.setMouseTransparent(true);
+        loadingOverlay.setVisible(!fromLocalCache);
+        if (!fromLocalCache) {
+            spinnerAnim.play();
+        }
+
+        java.util.function.Consumer<Boolean> setLoadingVisible = visible -> {
+            loadingOverlay.setVisible(visible);
+            if (visible) {
+                if (spinnerAnim.getStatus() != Animation.Status.RUNNING) {
+                    spinnerAnim.play();
+                }
+            } else if (spinnerAnim.getStatus() == Animation.Status.RUNNING) {
+                spinnerAnim.stop();
+            }
+        };
 
         FontIcon centerPlayIcon = new FontIcon(Feather.PLAY);
         centerPlayIcon.setIconSize(24);
@@ -127,7 +195,7 @@ public final class VideoPlayerStage {
         centerPlayOverlay.setVisible(false);
         centerPlayOverlay.setMouseTransparent(true);
 
-        StackPane videoWrap = new StackPane(mediaView, centerPlayOverlay, statusPill);
+        StackPane videoWrap = new StackPane(mediaView, centerPlayOverlay, loadingOverlay, statusPill);
         videoWrap.getStyleClass().add("ox-video-stage-canvas");
         videoWrap.setMinSize(0, 0);
         Rectangle videoClip = new Rectangle();
@@ -194,6 +262,13 @@ public final class VideoPlayerStage {
         trackBg.getStyleClass().add("ox-video-track-bg");
         trackBg.setMouseTransparent(true);
 
+        Rectangle trackBuffer = new Rectangle();
+        trackBuffer.setHeight(4);
+        trackBuffer.setArcWidth(4);
+        trackBuffer.setArcHeight(4);
+        trackBuffer.getStyleClass().add("ox-video-track-buffer");
+        trackBuffer.setMouseTransparent(true);
+
         Rectangle trackFill = new Rectangle();
         trackFill.setHeight(4);
         trackFill.setArcWidth(4);
@@ -205,7 +280,7 @@ public final class VideoPlayerStage {
         trackThumb.getStyleClass().add("ox-video-track-thumb");
         trackThumb.setMouseTransparent(true);
 
-        progressBar.getChildren().addAll(trackBg, trackFill, trackThumb);
+        progressBar.getChildren().addAll(trackBg, trackBuffer, trackFill, trackThumb);
 
         Runnable renderProgressBar = () -> {
             double w = progressBar.getWidth();
@@ -214,9 +289,17 @@ public final class VideoPlayerStage {
                 return;
             }
             double ratio = Math.max(0.0, Math.min(1.0, currentProgress[0]));
+            double bufRatio = Math.max(ratio, Math.max(
+                    Math.max(0.0, Math.min(1.0, playerBufferProgress[0])),
+                    Math.max(0.0, Math.min(1.0, diskCacheProgress[0]))
+            ));
             trackBg.setX(0);
             trackBg.setY(cy - 2);
             trackBg.setWidth(w);
+
+            trackBuffer.setX(0);
+            trackBuffer.setY(cy - 2);
+            trackBuffer.setWidth(w * bufRatio);
 
             double fillW = w * ratio;
             trackFill.setX(0);
@@ -230,6 +313,7 @@ public final class VideoPlayerStage {
         progressBar.heightProperty().addListener((o, a, b) -> renderProgressBar.run());
 
         // ==================== 底部控制按钮行（紧凑清爽，不放内联音量滑块） ====================
+        // 默认意图为播放（含缓冲中），左下角显示暂停图标以便用户随时暂停并在后台继续缓存
         FontIcon playIcon = new FontIcon(Feather.PAUSE);
         playIcon.setIconSize(15);
         Button playBtn = new Button();
@@ -450,9 +534,110 @@ public final class VideoPlayerStage {
                     + " / " + VideoMetadataExtractor.formatDuration(Math.round(total)));
         };
 
+        Runnable syncPlayUi = () -> {
+            MediaPlayer player = playerHolder[0];
+            MediaPlayer.Status st = player != null ? player.getStatus() : MediaPlayer.Status.UNKNOWN;
+            if (ended[0]) {
+                playIcon.setIconCode(Feather.ROTATE_CCW);
+                centerPlayIcon.setIconCode(Feather.ROTATE_CCW);
+                centerPlayOverlay.setVisible(true);
+                setLoadingVisible.accept(false);
+                return;
+            }
+            if (hasError[0]) {
+                playIcon.setIconCode(Feather.PLAY);
+                centerPlayOverlay.setVisible(false);
+                setLoadingVisible.accept(false);
+                return;
+            }
+            if (userPaused[0]) {
+                // 用户手动暂停（含加载期间手动暂停让后台静默缓存）：绝不自动续播，显示播放图标
+                playIcon.setIconCode(Feather.PLAY);
+                centerPlayIcon.setIconCode(Feather.PLAY);
+                centerPlayOverlay.setVisible(true);
+                setLoadingVisible.accept(false);
+            } else if (st == MediaPlayer.Status.PLAYING) {
+                playIcon.setIconCode(Feather.PAUSE);
+                centerPlayIcon.setIconCode(Feather.PLAY);
+                centerPlayOverlay.setVisible(false);
+                setLoadingVisible.accept(false);
+            } else {
+                // 自动加载/预缓冲/缓冲不足卡顿中：中央展示加载动画，左下角保持暂停图标允许用户随时手动暂停
+                playIcon.setIconCode(Feather.PAUSE);
+                centerPlayOverlay.setVisible(false);
+                setLoadingVisible.accept(true);
+            }
+        };
+
+        // 判断当前缓冲是否足以流畅起播/续播：
+        // 综合播放器自身 bufferProgressTime 与单路代理已落盘到 .part 的本地字节进度，
+        // 避免播放器在 PAUSED/READY 预加载阶段暂停拉流导致 bufferProgressTime 停滞不前而迟迟不起播。
+        java.util.function.BooleanSupplier hasSufficientBuffer = () -> {
+            double effectiveBufRatio = Math.max(playerBufferProgress[0], diskCacheProgress[0]);
+            if (fromLocalCache || effectiveBufRatio >= 0.98) {
+                return true;
+            }
+            MediaPlayer player = playerHolder[0];
+            if (player == null) {
+                return false;
+            }
+            Duration total = player.getTotalDuration();
+            Duration buf = player.getBufferProgressTime();
+            Duration cur = player.getCurrentTime();
+            double totalMs = (total != null && !total.isUnknown() && total.toMillis() > 0) ? total.toMillis() : 0.0;
+            double bufMs = (buf != null && !buf.isUnknown() && buf.toMillis() > 0) ? buf.toMillis() : 0.0;
+            double curMs = (cur != null && !cur.isUnknown() && cur.toMillis() > 0) ? cur.toMillis() : 0.0;
+
+            double effectiveBufMs = totalMs > 0 ? Math.max(bufMs, totalMs * effectiveBufRatio) : bufMs;
+            if (totalMs > 0 && effectiveBufMs > 0) {
+                if (effectiveBufMs >= totalMs - 250.0) {
+                    return true;
+                }
+                double desiredAheadMs = playbackStarted[0] ? 2000.0 : 1500.0;
+                double targetAheadMs = Math.min(desiredAheadMs, Math.max(600.0, totalMs * 0.15));
+                return (effectiveBufMs - curMs) >= targetAheadMs;
+            }
+            return effectiveBufRatio >= 0.12;
+        };
+
+        Runnable tryAutoResume = () -> {
+            if (closed[0] || userPaused[0] || ended[0] || hasError[0] || !playerReady[0]) {
+                return;
+            }
+            MediaPlayer player = playerHolder[0];
+            if (player == null) {
+                return;
+            }
+            MediaPlayer.Status st = player.getStatus();
+            if (st == MediaPlayer.Status.PLAYING
+                    || st == MediaPlayer.Status.DISPOSED
+                    || st == MediaPlayer.Status.HALTED) {
+                return;
+            }
+            if (!hasSufficientBuffer.getAsBoolean()) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastAutoPlayAttemptMs[0] < 1200L) {
+                return;
+            }
+            lastAutoPlayAttemptMs[0] = now;
+            log.info("VideoPlayerStage auto-play trigger: status={}, playerBuf={}, diskCache={}",
+                    st, String.format("%.2f", playerBufferProgress[0]), String.format("%.2f", diskCacheProgress[0]));
+            player.play();
+        };
+
+        Timeline autoResumeWatchdog = new Timeline(new KeyFrame(Duration.millis(600), ev -> tryAutoResume.run()));
+        autoResumeWatchdog.setCycleCount(Animation.INDEFINITE);
+        if (!fromLocalCache) {
+            autoResumeWatchdog.play();
+        }
+
         Runnable togglePlay = () -> {
             MediaPlayer player = playerHolder[0];
             if (player == null) {
+                userPaused[0] = !userPaused[0];
+                syncPlayUi.run();
                 return;
             }
             Duration total = player.getTotalDuration();
@@ -462,28 +647,36 @@ public final class VideoPlayerStage {
 
             if (nearEnd) {
                 ended[0] = false;
+                userPaused[0] = false;
                 currentProgress[0] = 0.0;
                 renderProgressBar.run();
                 updateTimeLabelFromProgress.run();
                 player.seek(Duration.ZERO);
+                lastAutoPlayAttemptMs[0] = System.currentTimeMillis();
                 player.play();
-                playIcon.setIconCode(Feather.PAUSE);
-                centerPlayIcon.setIconCode(Feather.PLAY);
-                centerPlayOverlay.setVisible(false);
+                syncPlayUi.run();
                 return;
             }
 
-            if (player.getStatus() == MediaPlayer.Status.PLAYING) {
-                player.pause();
-                playIcon.setIconCode(Feather.PLAY);
-                centerPlayIcon.setIconCode(Feather.PLAY);
-                centerPlayOverlay.setVisible(true);
+            // 以用户播放意图为准：播放中或缓冲加载中点击均立即进入手动暂停（后台继续缓存且不再自动播放）
+            if (!userPaused[0]) {
+                userPaused[0] = true;
+                if (playerReady[0] || player.getStatus() == MediaPlayer.Status.PLAYING) {
+                    player.pause();
+                }
             } else {
-                player.play();
-                playIcon.setIconCode(Feather.PAUSE);
-                centerPlayIcon.setIconCode(Feather.PLAY);
-                centerPlayOverlay.setVisible(false);
+                userPaused[0] = false;
+                if (playerReady[0]) {
+                    if (hasSufficientBuffer.getAsBoolean()) {
+                        lastAutoPlayAttemptMs[0] = System.currentTimeMillis();
+                        player.play();
+                    } else {
+                        lastAutoPlayAttemptMs[0] = 0L;
+                        tryAutoResume.run();
+                    }
+                }
             }
+            syncPlayUi.run();
         };
 
         java.util.function.DoubleConsumer seekToRatio = ratio -> {
@@ -498,6 +691,7 @@ public final class VideoPlayerStage {
                     playIcon.setIconCode(Feather.PLAY);
                     centerPlayIcon.setIconCode(Feather.PLAY);
                 }
+                lastAutoPlayAttemptMs[0] = 0L;
                 player.seek(Duration.seconds(clamped * totalDurationSec[0]));
             }
         };
@@ -585,7 +779,10 @@ public final class VideoPlayerStage {
         });
 
         Runnable disposeAndClose = () -> {
+            closed[0] = true;
             singleClickTimer.stop();
+            spinnerAnim.stop();
+            autoResumeWatchdog.stop();
             if (volumePopup.isShowing()) {
                 volumePopup.hide();
             }
@@ -597,77 +794,183 @@ public final class VideoPlayerStage {
                 }
                 playerHolder[0] = null;
             }
+            if (proxyUriHolder[0] != null) {
+                LocalMediaProxy.getInstance().unregister(proxyUriHolder[0]);
+                proxyUriHolder[0] = null;
+            }
             stage.close();
         };
         closeBtn.setOnAction(e -> disposeAndClose.run());
         stage.setOnCloseRequest(e -> disposeAndClose.run());
 
         // ==================== 初始化 MediaPlayer ====================
-        try {
-            Media media = new Media(playableUri);
-            MediaPlayer player = new MediaPlayer(media);
-            playerHolder[0] = player;
-            player.setVolume(volumeValue[0]);
-            mediaView.setMediaPlayer(player);
-
-            media.widthProperty().addListener((o, a, b) -> Platform.runLater(layoutMediaView));
-            media.heightProperty().addListener((o, a, b) -> Platform.runLater(layoutMediaView));
-
-            player.setOnReady(() -> {
-                statusPill.setVisible(false);
-                Duration total = player.getTotalDuration();
-                totalDurationSec[0] = total != null && !total.isUnknown() ? Math.max(0.1, total.toSeconds()) : 0.0;
-                currentProgress[0] = 0.0;
-                renderProgressBar.run();
-                updateTimeLabelFromProgress.run();
-                player.setVolume(volumeValue[0]);
-                player.setRate(PLAYBACK_RATES[rateIdx[0]]);
-                player.play();
-                playIcon.setIconCode(Feather.PAUSE);
-                centerPlayIcon.setIconCode(Feather.PLAY);
-                centerPlayOverlay.setVisible(false);
-                Platform.runLater(layoutMediaView);
-            });
-            player.statusProperty().addListener((obs, oldSt, newSt) -> {
-                if (newSt == MediaPlayer.Status.STALLED) {
-                    statusLabel.setText("正在缓冲...");
+        // 命中本地缓存 -> 直接播放 file://（秒开、零缓冲）
+        // 未命中本地缓存 -> 经由 LocalMediaProxy 单路渐进式边下边播，缓冲足够后平滑自动起播，完成后落盘供下次秒播
+        java.util.function.Consumer<String> initPlayer = (uri) -> {
+            if (closed[0]) {
+                return;
+            }
+            try {
+                Media media = new Media(uri);
+                media.setOnError(() -> {
+                    log.error("Video media error for {}: {}", uri, media.getError());
+                    hasError[0] = true;
+                    statusLabel.setText("无法加载该视频");
                     statusPill.setVisible(true);
-                } else if (newSt == MediaPlayer.Status.PLAYING) {
-                    statusPill.setVisible(false);
+                    syncPlayUi.run();
+                });
+                MediaPlayer player = new MediaPlayer(media);
+                playerHolder[0] = player;
+                // 本地已缓存文件直接自动播放；网络流先在 READY 预缓冲至安全水位再起播，防止闪现首帧后立即卡停
+                player.setAutoPlay(fromLocalCache);
+                player.setVolume(volumeValue[0]);
+                mediaView.setMediaPlayer(player);
+
+                media.widthProperty().addListener((o, a, b) -> Platform.runLater(layoutMediaView));
+                media.heightProperty().addListener((o, a, b) -> Platform.runLater(layoutMediaView));
+
+                Runnable handleReady = () -> {
+                    if (closed[0]) {
+                        return;
+                    }
+                    playerReady[0] = true;
+                    Duration total = player.getTotalDuration();
+                    totalDurationSec[0] = total != null && !total.isUnknown() ? Math.max(0.1, total.toSeconds()) : 0.0;
+                    currentProgress[0] = 0.0;
+                    renderProgressBar.run();
+                    updateTimeLabelFromProgress.run();
+                    player.setVolume(volumeValue[0]);
+                    player.setRate(PLAYBACK_RATES[rateIdx[0]]);
+                    if (userPaused[0]) {
+                        player.pause();
+                    } else if (fromLocalCache) {
+                        player.play();
+                    } else {
+                        tryAutoResume.run();
+                    }
+                    syncPlayUi.run();
+                    Platform.runLater(layoutMediaView);
+                };
+                player.setOnReady(handleReady);
+                if (player.getStatus() == MediaPlayer.Status.READY) {
+                    handleReady.run();
                 }
-            });
-            player.setOnError(() -> {
-                log.error("Video player error: {}", player.getError());
-                statusLabel.setText("无法播放该视频格式");
+
+                // 实时追踪播放器流缓冲进度，并在达到安全缓冲水位后触发平滑起播/续播
+                player.bufferProgressTimeProperty().addListener((obs, oldBuf, newBuf) -> {
+                    if (closed[0] || newBuf == null || newBuf.isUnknown()) {
+                        return;
+                    }
+                    Duration total = player.getTotalDuration();
+                    if (total != null && !total.isUnknown() && total.toMillis() > 0) {
+                        if (totalDurationSec[0] <= 0) {
+                            totalDurationSec[0] = Math.max(0.1, total.toSeconds());
+                            updateTimeLabelFromProgress.run();
+                        }
+                        playerBufferProgress[0] = Math.max(0.0, Math.min(1.0, newBuf.toMillis() / total.toMillis()));
+                        renderProgressBar.run();
+                    }
+                    tryAutoResume.run();
+                    syncPlayUi.run();
+                });
+
+                player.statusProperty().addListener((obs, oldSt, newSt) -> {
+                    if (closed[0]) {
+                        return;
+                    }
+                    log.info("VideoPlayerStage status: {} -> {} (playerBuf={}, diskCache={})",
+                            oldSt, newSt,
+                            String.format("%.2f", playerBufferProgress[0]),
+                            String.format("%.2f", diskCacheProgress[0]));
+                    if (newSt == MediaPlayer.Status.PLAYING) {
+                        if (userPaused[0]) {
+                            // 防止缓冲期间异步 play() 与用户手动暂停竞态导致误自动播放
+                            player.pause();
+                            syncPlayUi.run();
+                            return;
+                        }
+                        playbackStarted[0] = true;
+                    } else if (newSt == MediaPlayer.Status.READY) {
+                        playerReady[0] = true;
+                        if (!userPaused[0]) {
+                            tryAutoResume.run();
+                        }
+                    } else if (newSt == MediaPlayer.Status.STALLED || newSt == MediaPlayer.Status.PAUSED) {
+                        // 仅在非用户手动暂停（即缓冲不足导致的暂停/卡顿）时触发自动续播
+                        if (!userPaused[0]) {
+                            tryAutoResume.run();
+                        }
+                    }
+                    syncPlayUi.run();
+                });
+                player.setOnError(() -> {
+                    log.error("Video player error for {}: {}", uri, player.getError());
+                    hasError[0] = true;
+                    statusLabel.setText("无法播放该视频格式");
+                    statusPill.setVisible(true);
+                    syncPlayUi.run();
+                });
+                player.currentTimeProperty().addListener((obs, oldT, newT) -> {
+                    if (!seeking[0] && newT != null && totalDurationSec[0] > 0) {
+                        currentProgress[0] = Math.max(0.0, Math.min(1.0, newT.toSeconds() / totalDurationSec[0]));
+                        renderProgressBar.run();
+                        updateTimeLabelFromProgress.run();
+                    }
+                });
+                player.setOnEndOfMedia(() -> {
+                    if (looping[0]) {
+                        ended[0] = false;
+                        userPaused[0] = false;
+                        player.seek(Duration.ZERO);
+                        player.play();
+                    } else {
+                        ended[0] = true;
+                        player.pause(); // 关键：避免 MediaPlayer 在 EOF 停留在 PLAYING 状态导致重播按钮失效
+                        currentProgress[0] = 1.0;
+                        renderProgressBar.run();
+                        updateTimeLabelFromProgress.run();
+                    }
+                    syncPlayUi.run();
+                });
+            } catch (Exception e) {
+                log.error("Open video failed: {}", uri, e);
+                hasError[0] = true;
+                statusLabel.setText("视频地址无效或不支持该格式");
                 statusPill.setVisible(true);
-            });
-            player.currentTimeProperty().addListener((obs, oldT, newT) -> {
-                if (!seeking[0] && newT != null && totalDurationSec[0] > 0) {
-                    currentProgress[0] = Math.max(0.0, Math.min(1.0, newT.toSeconds() / totalDurationSec[0]));
-                    renderProgressBar.run();
-                    updateTimeLabelFromProgress.run();
-                }
-            });
-            player.setOnEndOfMedia(() -> {
-                if (looping[0]) {
-                    ended[0] = false;
-                    player.seek(Duration.ZERO);
-                    player.play();
-                } else {
-                    ended[0] = true;
-                    player.pause(); // 关键：避免 MediaPlayer 在 EOF 停留在 PLAYING 状态导致重播按钮失效
-                    currentProgress[0] = 1.0;
-                    renderProgressBar.run();
-                    updateTimeLabelFromProgress.run();
-                    playIcon.setIconCode(Feather.ROTATE_CCW);
-                    centerPlayIcon.setIconCode(Feather.ROTATE_CCW);
-                    centerPlayOverlay.setVisible(true);
-                }
-            });
-        } catch (Exception e) {
-            log.error("Open video failed: {}", videoUrl, e);
-            statusLabel.setText("视频地址无效或不支持该格式");
-            statusPill.setVisible(true);
+                syncPlayUi.run();
+            }
+        };
+
+        if (existingCached != null) {
+            initPlayer.accept(existingCached.toUri().toString());
+        } else {
+            // 单路渐进式代理缓存：顶部不展示缓存百分比，仅在落盘完成后展示“本地缓存”标签，底部进度条实时反映缓存进度
+            String proxyUri = LocalMediaProxy.getInstance().register(
+                    videoUrl,
+                    true,
+                    progress -> Platform.runLater(() -> {
+                        if (closed[0]) {
+                            return;
+                        }
+                        diskCacheProgress[0] = Math.max(0.0, Math.min(1.0, progress));
+                        renderProgressBar.run();
+                        tryAutoResume.run();
+                    }),
+                    localPath -> Platform.runLater(() -> {
+                        if (closed[0]) {
+                            return;
+                        }
+                        diskCacheProgress[0] = 1.0;
+                        cacheBadge.setText("本地缓存");
+                        cacheBadge.setManaged(true);
+                        cacheBadge.setVisible(true);
+                        renderProgressBar.run();
+                        tryAutoResume.run();
+                        syncPlayUi.run();
+                    })
+            );
+            proxyUriHolder[0] = proxyUri;
+            initPlayer.accept(proxyUri);
         }
 
         card.setTop(header);

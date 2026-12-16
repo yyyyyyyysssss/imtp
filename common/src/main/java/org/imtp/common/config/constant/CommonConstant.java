@@ -9,6 +9,4 @@ public interface CommonConstant {
 
     String TRACE_ID = "x-request-id";
 
-    String TENANT_ID = "x-tenant-id";
-
 }

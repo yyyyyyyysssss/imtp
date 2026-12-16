@@ -2,7 +2,9 @@ package org.imtp.api.controller;
 
 import groovy.lang.Tuple2;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.imtp.api.config.security.AuthCookieUtils;
 import org.imtp.api.utils.*;
 import org.imtp.common.response.Result;
 import org.imtp.common.response.ResultGenerator;
@@ -41,10 +43,21 @@ public class OpenController extends BaseController {
     private RedisTemplate<String, Object> redisTemplate;
 
     @GetMapping("/tokenValid")
-    public Result<TokenValidVO> tokenValid(@RequestParam("token") String token,
-            @RequestParam("tokenType") TokenType tokenType) {
-        Tuple2<Boolean, PayloadInfo> valid = tokenService.isValid(token, tokenType);
+    public Result<TokenValidVO> tokenValid(
+            @RequestParam(value = "token", required = false) String token,
+            @RequestParam(value = "tokenType", defaultValue = "ACCESS_TOKEN") TokenType tokenType,
+            HttpServletRequest request) {
+        if (token == null || token.isBlank()) {
+            token = tokenType == TokenType.REFRESH_TOKEN
+                    ? AuthCookieUtils.extractRefreshToken(request)
+                    : AuthCookieUtils.extractAccessToken(request);
+        }
         TokenValidVO tokenValidVO = new TokenValidVO();
+        if (token == null || token.isBlank()) {
+            tokenValidVO.setActive(false);
+            return ResultGenerator.ok(tokenValidVO);
+        }
+        Tuple2<Boolean, PayloadInfo> valid = tokenService.isValid(token, tokenType);
         tokenValidVO.setActive(valid.getV1());
         if (valid.getV1()) {
             PayloadInfo payloadInfo = valid.getV2();

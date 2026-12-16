@@ -1,9 +1,9 @@
 package org.imtp.api.config.security.oauth2;
 
 import org.apache.commons.lang3.StringUtils;
-import org.imtp.api.config.security.RequestUrlAuthority;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.util.Assert;
 
@@ -35,7 +35,7 @@ public class JwtGrantedScopeAuthoritiesConverter implements Converter<Jwt, Colle
         }
         List<String> scopes = jwt.getClaim(authClaimName);
         return scopes.stream()
-                .map(authority -> new RequestUrlAuthority(this.authorityPrefix + authority))
+                .map(authority -> new SimpleGrantedAuthority(this.authorityPrefix + authority))
                 .collect(Collectors.toList());
     }
 

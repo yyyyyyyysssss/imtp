@@ -1,6 +1,7 @@
 package org.imtp.api.config.security.authentication;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.imtp.api.config.security.AuthCookieUtils;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.server.resource.BearerTokenError;
 import org.springframework.security.oauth2.server.resource.BearerTokenErrors;
@@ -19,13 +20,21 @@ public class NormalBearerTokenResolver implements BearerTokenResolver {
 
     @Override
     public String resolve(HttpServletRequest request) {
-        return resolveFromAuthorizationHeader(request);
+        String token = resolveFromAuthorizationHeader(request);
+        if (StringUtils.hasText(token)) {
+            return token;
+        }
+        String paramToken = request.getParameter("access_token");
+        if (StringUtils.hasText(paramToken)) {
+            return paramToken;
+        }
+        return AuthCookieUtils.extractAccessToken(request);
     }
 
-    private String resolveFromAuthorizationHeader(HttpServletRequest request) {
+    public String resolveFromAuthorizationHeader(HttpServletRequest request) {
         String authorization = request.getHeader(this.bearerTokenHeaderName);
-        if(authorization == null || authorization.isEmpty()){
-            return request.getParameter("access_token");
+        if (authorization == null || authorization.isEmpty()) {
+            return null;
         }
         if (!StringUtils.startsWithIgnoreCase(authorization, "Bearer")) {
             return null;

@@ -4,9 +4,15 @@ import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import io.netty.handler.codec.http.HttpHeaders;
+import io.netty.handler.codec.http.cookie.Cookie;
+import io.netty.handler.codec.http.cookie.ServerCookieDecoder;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
 import io.netty.handler.timeout.IdleState;
 import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.util.AttributeKey;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.imtp.common.enums.Command;
@@ -23,11 +29,14 @@ import org.imtp.server.restclient.ChatApi;
 import org.imtp.server.service.ChannelSessionManager;
 import org.springframework.stereotype.Component;
 
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 
 /**
- * 首帧鉴权处理器：
+ * 鉴权处理器：
  * - 位于静态 Pipeline 中 IdleStateHandler 之后
+ * - WebSocket 优先支持在 HTTP Upgrade 握手完成事件中读取 HttpOnly Cookie（accessToken）自动鉴权
+ * - 同时兼容首帧鉴权（WebSocket 首帧文本 token / TCP 首帧 AuthenticationRequest）
  * - 鉴权 HTTP 调用在虚拟线程池异步执行，不阻塞 Netty EventLoop
  * - 鉴权成功后仅移除自身（不再动态 addLast 业务 Handler）
  * - 鉴权失败、非法首帧或未认证读超时立即关闭连接
@@ -38,6 +47,8 @@ import java.util.concurrent.ExecutorService;
 public class AuthenticationHandler extends SimpleChannelInboundHandler<Object> {
 
     public static final AuthenticationResponse DENY = new AuthenticationResponse(false);
+
+    private static final AttributeKey<Boolean> AUTH_IN_PROGRESS = AttributeKey.valueOf("im.auth.in_progress");
 
     @Resource
     private ChatApi chatApi;
@@ -50,12 +61,17 @@ public class AuthenticationHandler extends SimpleChannelInboundHandler<Object> {
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, Object msg) {
+        if (Boolean.TRUE.equals(ctx.channel().attr(AUTH_IN_PROGRESS).get())) {
+            log.debug("Authentication already in progress on channel {}, ignoring frame", ctx.channel().id().asLongText());
+            return;
+        }
         if (msg instanceof TextWebSocketFrame frame) {
             String token = frame.text();
             if (token == null || token.isBlank()) {
                 rejectAndClose(ctx, true);
                 return;
             }
+            ctx.channel().attr(AUTH_IN_PROGRESS).set(Boolean.TRUE);
             authenticateAsync(ctx, token, true);
             return;
         }
@@ -72,6 +88,7 @@ public class AuthenticationHandler extends SimpleChannelInboundHandler<Object> {
                 rejectAndClose(ctx, false);
                 return;
             }
+            ctx.channel().attr(AUTH_IN_PROGRESS).set(Boolean.TRUE);
             authenticateAsync(ctx, token, false);
             return;
         }
@@ -99,6 +116,7 @@ public class AuthenticationHandler extends SimpleChannelInboundHandler<Object> {
                         if (!ctx.channel().isActive()) {
                             return;
                         }
+                        ctx.channel().attr(AUTH_IN_PROGRESS).set(null);
                         if (ctx.pipeline().get(AuthenticationHandler.class) != null) {
                             ctx.pipeline().remove(this);
                         }
@@ -109,13 +127,36 @@ public class AuthenticationHandler extends SimpleChannelInboundHandler<Object> {
                         }
                     });
                 } else {
+                    ctx.channel().attr(AUTH_IN_PROGRESS).set(null);
                     rejectAndClose(ctx, isWebSocket);
                 }
             } catch (Exception e) {
                 log.error("Authentication error on channel {}", ctx.channel().id().asLongText(), e);
+                ctx.channel().attr(AUTH_IN_PROGRESS).set(null);
                 rejectAndClose(ctx, isWebSocket);
             }
         });
+    }
+
+    private String extractAccessTokenFromCookie(HttpHeaders headers) {
+        if (headers == null) {
+            return null;
+        }
+        String cookieHeader = headers.get(HttpHeaderNames.COOKIE);
+        if (cookieHeader == null || cookieHeader.isBlank()) {
+            return null;
+        }
+        try {
+            Set<Cookie> cookies = ServerCookieDecoder.STRICT.decode(cookieHeader);
+            for (Cookie cookie : cookies) {
+                if ("accessToken".equalsIgnoreCase(cookie.name()) || "access_token".equalsIgnoreCase(cookie.name())) {
+                    return cookie.value();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Failed to parse WebSocket Cookie header: {}", e.getMessage());
+        }
+        return null;
     }
 
     private void rejectAndClose(ChannelHandlerContext ctx, boolean isWebSocket) {
@@ -130,6 +171,14 @@ public class AuthenticationHandler extends SimpleChannelInboundHandler<Object> {
 
     @Override
     public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
+        if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete handshakeComplete) {
+            String token = extractAccessTokenFromCookie(handshakeComplete.requestHeaders());
+            if (token != null && !token.isBlank()) {
+                ctx.channel().attr(AUTH_IN_PROGRESS).set(Boolean.TRUE);
+                authenticateAsync(ctx, token, true);
+            }
+            return;
+        }
         if (evt instanceof IdleStateEvent event && event.state() == IdleState.READER_IDLE) {
             log.warn("Closing unauthenticated idle channel: {}", ctx.channel().id().asLongText());
             ctx.close();

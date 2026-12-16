@@ -5,10 +5,8 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.imtp.api.config.security.SecurityProperties;
-import org.imtp.api.config.security.RequestUrlAuthority;
 import org.imtp.api.config.security.SecurityContextStore;
 import org.imtp.api.config.security.authentication.TokenAuthenticationFilter;
-import org.imtp.api.domain.entity.AuthorityUrl;
 import org.imtp.api.domain.entity.User;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -158,8 +156,6 @@ public class OAuth2AuthorizationServerConfig {
         objectMapper.registerModule(new OAuth2AuthorizationServerJackson2Module());
         objectMapper.registerModule(new JavaTimeModule());
         objectMapper.registerModule(new WebServletJackson2Module());
-        objectMapper.addMixIn(RequestUrlAuthority.class, RequestUrlAuthority.RequestUrlAuthorityMixin.class);
-        objectMapper.addMixIn(AuthorityUrl.class, AuthorityUrl.AuthorityUrlMixin.class);
         objectMapper.addMixIn(User.class, User.UserMixin.class);
 
         authorizationRowMapper.setObjectMapper(objectMapper);

@@ -48,7 +48,7 @@ public abstract class AbstractFileService implements FileService {
     @Resource
     protected FileUploadMapper fileUploadMapper;
 
-    protected final int bufferSize = 8192;
+    protected final int bufferSize = 65536;
 
     private final String uploadPrefix = "upload:";
 
@@ -321,9 +321,32 @@ public abstract class AbstractFileService implements FileService {
             while ((bytesRead = inputStream.read(buffer)) != -1) {
                 outputStream.write(buffer, 0, bytesRead);
             }
+            outputStream.flush();
         } catch (IOException e) {
+            if (isClientAbortException(e)) {
+                log.debug("客户端主动中断文件流传输: {}", e.getMessage());
+                return;
+            }
             throw new RuntimeException(e);
         }
+    }
+
+    private boolean isClientAbortException(Throwable e) {
+        Throwable t = e;
+        while (t != null) {
+            if (t instanceof org.apache.catalina.connector.ClientAbortException) {
+                return true;
+            }
+            String msg = t.getMessage();
+            if (msg != null && (msg.contains("中止")
+                    || msg.contains("aborted")
+                    || msg.contains("Broken pipe")
+                    || msg.contains("Connection reset"))) {
+                return true;
+            }
+            t = t.getCause();
+        }
+        return false;
     }
 
     protected FileUpload getFileUpload(String bucketName, String objectName){

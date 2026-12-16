@@ -2,7 +2,10 @@ package org.imtp.server.handler;
 
 import io.netty.channel.DefaultChannelId;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.http.DefaultHttpHeaders;
+import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
 import io.netty.handler.timeout.IdleStateEvent;
 import org.imtp.common.enums.Command;
 import org.imtp.common.enums.MessageType;
@@ -11,6 +14,7 @@ import org.imtp.common.packet.ChatMessagePacket;
 import org.imtp.common.packet.HeartbeatPingMessage;
 import org.imtp.common.packet.HeartbeatPongMessage;
 import org.imtp.common.packet.SignalingPacket;
+import org.imtp.common.packet.body.UserInfo;
 import org.imtp.common.packet.common.MessageDTO;
 import org.imtp.common.response.ResultGenerator;
 import org.imtp.server.config.RedisWrapper;
@@ -33,6 +37,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -164,5 +170,40 @@ class ServerPipelineTest {
         senderCh.finishAndReleaseAll();
         senderOtherDevice.finishAndReleaseAll();
         receiverLocalCh.finishAndReleaseAll();
+    }
+
+    @Test
+    void testWebSocketHandshakeHttpOnlyCookieAuthentication() {
+        AuthenticationHandler authHandler = new AuthenticationHandler();
+        ReflectionTestUtils.setField(authHandler, "chatApi", chatApi);
+        ReflectionTestUtils.setField(authHandler, "sessionManager", sessionManager);
+        ReflectionTestUtils.setField(authHandler, "businessExecutor", new AbstractExecutorService() {
+            @Override public void shutdown() {}
+            @Override public List<Runnable> shutdownNow() { return List.of(); }
+            @Override public boolean isShutdown() { return false; }
+            @Override public boolean isTerminated() { return false; }
+            @Override public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+            @Override public void execute(Runnable command) { command.run(); }
+        });
+
+        UserInfo userInfo = new UserInfo();
+        userInfo.setId(1001L);
+        userInfo.setNickname("kakarot");
+        when(chatApi.tokenValid("cookie-jwt-token")).thenReturn(ResultGenerator.ok(userInfo));
+
+        EmbeddedChannel ch = new EmbeddedChannel(authHandler);
+        DefaultHttpHeaders headers = new DefaultHttpHeaders();
+        headers.set(HttpHeaderNames.COOKIE, "accessToken=cookie-jwt-token; other=abc");
+        ch.pipeline().fireUserEventTriggered(new WebSocketServerProtocolHandler.HandshakeComplete("/im", headers, null));
+        ch.runPendingTasks();
+
+        verify(chatApi).tokenValid("cookie-jwt-token");
+        verify(sessionManager).bind(any());
+        assertNull(ch.pipeline().get(AuthenticationHandler.class));
+        TextWebSocketFrame resFrame = ch.readOutbound();
+        assertNotNull(resFrame);
+        assertTrue(resFrame.text().contains("\"authenticated\":true"));
+        resFrame.release();
+        ch.finishAndReleaseAll();
     }
 }

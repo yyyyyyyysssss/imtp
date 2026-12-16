@@ -81,7 +81,7 @@ zookeeper:
   sessionTimeout: 3000
 
 minio:
-  endpoint: http://ys0921.top:29000
+  endpoint: https://minio.ys0921.top:4443
   bucketName: y-chat-bucket
   accessKey: L4C2Tx0MZEqkV9M6JZt6
   secretKey: CQYZaB36pyMHPbVyIO4wjWMTNeqSBbVJlMoLPTwI
@@ -97,34 +97,12 @@ redisson:
 
 api:
   endpoint: http://localhost:9090
-  tenant:
-    ignoreTables:
-      - im_files
-      - im_group
-      - im_group_user
-      - im_msg
-      - im_conversation_seq
-      - im_offline_msg
-      - im_session
-      - im_user
-      - im_user_friend
-      - im_user_msg_box
-      - im_user_2fa
-      - oauth2_authorization
-      - oauth2_authorization_consent
-      - oauth2_registered_client
-      - one_time_tokens
-      - tenant
-      - im_dict
-      - im_dict_item
-      - tmp
 
 security:
   loginPage: http://localhost:3000/login
   authorize:
     permit:
       - /login
-      - /login/ott
       - /error
       - /assets/**
       - /favicon.ico
@@ -134,35 +112,22 @@ security:
       - /activated
       - /api/open/**
       - /file/**
-    authenticated:
-      - /refreshToken
-      - /logout
-      - /service/discovery
-      - /ott/generate
-#      - /file/**
-      - /api/file/**
-      - /api/profile/**
-      - /api/authenticated/**
-      - /api/2fa/**
   # 基于请求头的身份认证
   requestHeadAuthentications:
     - antPath: /api/internal/**
       apikey: 26662f07703c41d2a4994b8b30b101a9
   # 用户设备最大token数量
   coexistToken: 1
-  totp:
-    secretKey: 7gbF6m9vCURSEW8Nz7/SWYFGdD9btfDLY0D37uHCZcA=
   # jwt token配置
   jwt:
     secretKey: 404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970
     # 单位：s:秒 m:分钟 h:小时 d:天 默认 秒
     expiration: 24h
     refreshExpiration: 30d
-  # 记住密码
-  rememberMe:
-    secretKey: 209E335266556A586E3272357538782F413A4428472B4B6250645367566B5B76
-    # 单位：s:秒 m:分钟 h:小时 d:天 默认 秒
-    expiration: 7d
+  # Web 端 HttpOnly Cookie 配置（HTTPS 生产环境可将 secure 改为 true）
+  cookie:
+    secure: false
+    sameSite: Lax
   # oauh2 三方登录配置
   other-login:
     self:

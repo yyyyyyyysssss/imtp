@@ -2,7 +2,6 @@ import React, { } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Flex, Card, Button, message } from "antd"
 import ychatImag from '../../assets/img/taskbar_icon.png'
-import Cookies from 'js-cookie'
 import './index.less'
 import httpWrapper from '../../api/axiosWrapper'
 import {urlParamParse} from '../../utils'
@@ -14,13 +13,12 @@ const Consent = () => {
 
     const consent = () => {
         const pm = urlParamParse(params);
-        const token = Cookies.get("accessToken");
         let requestUrl;
         let requestData = new FormData();
         if(pm.type === 'code'){
-            requestUrl = httpWrapper.getUri() + '/oauth2/authorize?access_token=' + token;
+            requestUrl = httpWrapper.getUri() + '/oauth2/authorize';
         }else if(pm.type === 'device'){
-            requestUrl = httpWrapper.getUri() + '/oauth2/device_verification?access_token=' + token;
+            requestUrl = httpWrapper.getUri() + '/oauth2/device_verification';
             requestData.append('user_code',pm.user_code);
         }else{
             message.error("未知的类型");
@@ -35,6 +33,7 @@ const Consent = () => {
         fetch(requestUrl,{
             method: 'post',
             redirect: "follow",
+            credentials: 'include',
             body: requestData
         }).then(
             res => {

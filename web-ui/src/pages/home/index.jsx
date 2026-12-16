@@ -15,12 +15,12 @@ import {
 } from '@ant-design/icons';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
-import Cookies from 'js-cookie';
 import { HomeContext, useWebSocket } from '../../context';
 import { useTheme } from '../../context/ThemeContext';
 import { IMConnectionStatus } from '../../services/imClient';
 import { setUserInfo, switchPanel } from '../../redux/slices/chatSlice';
 import { fetchUserInfo, logout } from '../../api/ApiService';
+import { clearSession } from '../../utils/authSession';
 import Chat from '../chat';
 import Friend from '../friend';
 import Group from '../group';
@@ -117,8 +117,7 @@ const Home = () => {
                 } catch (err) {
                     // ignore logout API failure and still clear local session
                 } finally {
-                    Cookies.remove('accessToken');
-                    Cookies.remove('refreshToken');
+                    clearSession();
                     navigate('/login');
                 }
             }

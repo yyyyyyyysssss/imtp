@@ -1,75 +1,49 @@
 import { Navigate } from 'react-router-dom';
-import Cookies from 'js-cookie'
-import { jwtDecode } from 'jwt-decode'
 import { tokenValid } from '../api/ApiService';
+import httpWrapper from '../api/axiosWrapper';
 import { useEffect, useState } from 'react';
-
-export const isLoginIn = () => {
-
-    let isLoginIn = false;
-    const token = Cookies.get("accessToken");
-    if (token) {
-        const tokenInfo = jwtDecode(token);
-        const expiration = tokenInfo.expiration;
-        if (Date.now() < expiration) {
-            isLoginIn = true;
-        }
-    }
-    return isLoginIn;
-}
-
-
-export const saveToken = (tokenInfo) => {
-    Cookies.set('accessToken', tokenInfo.accessToken)
-    Cookies.set('refreshToken', tokenInfo.refreshToken)
-    if (tokenInfo.rememberMeToken) {
-        localStorage.setItem('rememberMeToken', tokenInfo.rememberMeToken)
-    }
-    if (window.electronAPI) {
-        localStorage.setItem('accessToken', tokenInfo.accessToken)
-        localStorage.setItem('refreshToken', tokenInfo.refreshToken)
-    }
-}
-
-export const getToken = () => {
-    let token = Cookies.get("accessToken");
-    if (token) {
-        return token
-    }
-    return localStorage.getItem('accessToken')
-}
-
-export const clearToken = () => {
-    Cookies.remove('accessToken');
-    Cookies.remove('refreshToken');
-    localStorage.removeItem('accessToken')
-    localStorage.removeItem('refreshToken')
-}
+import { clearSession, saveSession, saveUserId } from '../utils/authSession';
 
 const AuthProvider = ({ children }) => {
-    const [loginFlag, setLoginFlag] = useState(null)
+    const [loginFlag, setLoginFlag] = useState(null);
 
     useEffect(() => {
         const checkLogin = async () => {
-            const token = getToken()
-            if (token) {
-                const valid = await tokenValid(token)
-                setLoginFlag(valid.active)
-            } else {
-                setLoginFlag(false)
+            try {
+                const valid = await tokenValid();
+                if (valid && valid.active) {
+                    saveUserId(valid.subject);
+                    setLoginFlag(true);
+                    return;
+                }
+            } catch (err) {
+                // fallback to refresh attempt
             }
-        }
-        checkLogin()
-    }, [])
+            // accessToken 缺失或过期时尝试通过 HttpOnly refreshToken Cookie 无感续期
+            try {
+                const res = await httpWrapper.get('/refreshToken');
+                const refreshed = res?.data;
+                if (refreshed && refreshed.userId) {
+                    saveSession(refreshed);
+                    setLoginFlag(true);
+                    return;
+                }
+            } catch (err) {
+                // refresh failed
+            }
+            clearSession();
+            setLoginFlag(false);
+        };
+        checkLogin();
+    }, []);
 
     if (loginFlag === null) {
-        return <></>
+        return <></>;
     }
     if (loginFlag === false) {
-        return <Navigate to='/login' replace={true} />
+        return <Navigate to='/login' replace={true} />;
     }
     return children;
-}
-
+};
 
 export default AuthProvider;

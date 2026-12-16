@@ -4,6 +4,8 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.imtp.api.config.security.AuthCookieUtils;
+import org.imtp.api.config.security.authentication.NormalBearerTokenResolver;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.core.Authentication;
@@ -12,6 +14,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -49,7 +52,7 @@ public class RefreshTokenAuthenticationFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
             return;
         }
-        String token = bearerTokenResolver.resolve(request);
+        String token = resolveRefreshToken(request);
         if (token == null){
             filterChain.doFilter(request, response);
             return;
@@ -60,5 +63,15 @@ public class RefreshTokenAuthenticationFilter extends OncePerRequestFilter {
             securityContext.setAuthentication(authenticate);
         }
         filterChain.doFilter(request,response);
+    }
+
+    private String resolveRefreshToken(HttpServletRequest request) {
+        String headerToken = bearerTokenResolver instanceof NormalBearerTokenResolver normalResolver
+                ? normalResolver.resolveFromAuthorizationHeader(request)
+                : bearerTokenResolver.resolve(request);
+        if (StringUtils.hasText(headerToken)) {
+            return headerToken;
+        }
+        return AuthCookieUtils.extractRefreshToken(request);
     }
 }

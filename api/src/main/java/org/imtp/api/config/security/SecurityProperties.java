@@ -28,9 +28,7 @@ public class SecurityProperties {
 
     private KeyConfig jwt = new KeyConfig();
 
-    private KeyConfig rememberMe = new KeyConfig();
-
-    private KeyConfig totp = new KeyConfig();
+    private CookieConfig cookie = new CookieConfig();
 
     private List<RequestHeadAuthenticationConfig> requestHeadAuthentications = new ArrayList<>();
 
@@ -106,7 +104,17 @@ public class SecurityProperties {
 
         private List<String> permit;
 
-        private List<String> authenticated;
+    }
+
+    @Setter
+    @Getter
+    public static class CookieConfig {
+
+        private boolean secure = false;
+
+        private String sameSite = "Lax";
+
+        private String domain;
 
     }
 

@@ -7,17 +7,6 @@ export const login = (req) => {
     return apiRequestWrapper(() => httpWrapper.post('/login', req))
 }
 
-// 一次性token登录
-export const loginByOTT = (ottToken) => {
-
-    return apiRequestWrapper(() => httpWrapper.get('/login/ott', {
-        params: {
-            ottToken: ottToken,
-            clientType: 'WEB'
-        }
-    }))
-}
-
 // 登出
 export const logout = () => {
 
@@ -57,12 +46,11 @@ export const fetchUserInfo = () => {
     return apiRequestWrapper(() => httpWrapper.get('/api/social/userInfo/{userId}'))
 }
 
-// 验证token是否有效
-export const tokenValid = (token, tokenType = 'ACCESS_TOKEN') => {
+// 验证token是否有效（Web 端由浏览器自动携带 HttpOnly Cookie）
+export const tokenValid = (tokenType = 'ACCESS_TOKEN') => {
 
     return apiRequestWrapper(() => httpWrapper.get('/api/open/tokenValid', {
         params: {
-            token: token,
             tokenType: tokenType
         }
     }))

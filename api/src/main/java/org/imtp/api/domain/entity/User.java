@@ -24,6 +24,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -40,7 +41,8 @@ import java.util.List;
 public class User extends BaseEntity implements UserDetails, CredentialsContainer {
 
     @TableField(exist = false)
-    private List<? extends GrantedAuthority> authorities;
+    @Builder.Default
+    private List<? extends GrantedAuthority> authorities = new ArrayList<>();
 
     @TableField(exist = false)
     private String tokenId;
@@ -104,12 +106,12 @@ public class User extends BaseEntity implements UserDetails, CredentialsContaine
     }
 
     public void setAuthorities(Collection<? extends GrantedAuthority> authorities) {
-        this.authorities = new ArrayList<>(authorities);
+        this.authorities = authorities == null ? new ArrayList<>() : new ArrayList<>(authorities);
     }
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return this.authorities;
+        return this.authorities == null ? Collections.emptyList() : this.authorities;
     }
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
@@ -143,7 +145,10 @@ public class User extends BaseEntity implements UserDetails, CredentialsContaine
             String avatar = JsonNodeUtils.findStringValue(root, "avatar");
             String email = JsonNodeUtils.findStringValue(root, "email");
             String phone = JsonNodeUtils.findStringValue(root, "phone");
-            List<? extends GrantedAuthority> authorities = (List)mapper.readValue(this.readJsonNode(root, "authorities").traverse(mapper), GRANTED_AUTHORITY_LIST);
+            JsonNode authoritiesNode = this.readJsonNode(root, "authorities");
+            List<? extends GrantedAuthority> authorities = authoritiesNode.isMissingNode() || authoritiesNode.isNull()
+                    ? Collections.emptyList()
+                    : (List) mapper.readValue(authoritiesNode.traverse(mapper), GRANTED_AUTHORITY_LIST);
             String tokenId = JsonNodeUtils.findStringValue(root, "tokenId");
 
             user.setId(Long.parseLong(id));

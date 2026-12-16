@@ -15,12 +15,15 @@ import org.imtp.api.enums.FileStorageType;
 import org.imtp.api.mapper.FileUploadMapper;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -32,6 +35,23 @@ import java.util.Map;
 @Service("minioFileService")
 @Slf4j
 public class MinioFileServiceImpl extends AbstractFileService {
+
+    /**
+     * 视频/大文件开放式 Range 请求（如 bytes=0-）单次分片上限：2MB，
+     * 避免浏览器探测或拖动进度条时每次都向 MinIO 拉取整部视频引发连接中断与带宽浪费。
+     */
+    private static final long DEFAULT_RANGE_CHUNK_SIZE = 2L * 1024 * 1024;
+
+    private static final int STAT_CACHE_MAX_SIZE = 512;
+
+    private final Map<String, ObjectStatMeta> statCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, ObjectStatMeta> eldest) {
+                    return size() > STAT_CACHE_MAX_SIZE;
+                }
+            }
+    );
 
     @Resource
     MinioHelper minioHelper;
@@ -86,42 +106,79 @@ public class MinioFileServiceImpl extends AbstractFileService {
     @Override
     public FileStreamVO getFileStream(String bucketName, String objectName, FileRangeDTO range) {
         Map<String, String> headerMap = new HashMap<>();
-        GetObjectResponse objectResponse;
-        // 如果没有指定范围，则直接下载整个文件
+        // 如果没有指定范围，则直接下载整个文件（仅透传安全的内容头，避免复制 Connection/Transfer-Encoding 等逐跳头）
         if (range == null) {
-            objectResponse = minioHelper.download(bucketName, objectName);
-            objectResponse.headers().forEach(h -> {
-                if(h != null){
-                    headerMap.put(h.getFirst(), h.getSecond());
-                }
-            });
+            GetObjectResponse objectResponse = minioHelper.download(bucketName, objectName);
+            copySafeHeader(objectResponse, headerMap, HttpHeaders.CONTENT_TYPE);
+            copySafeHeader(objectResponse, headerMap, HttpHeaders.CONTENT_LENGTH);
+            copySafeHeader(objectResponse, headerMap, HttpHeaders.ETAG);
+            copySafeHeader(objectResponse, headerMap, HttpHeaders.LAST_MODIFIED);
+            headerMap.put(HttpHeaders.ACCEPT_RANGES, "bytes");
             return new FileStreamVO(outputStream -> streamFile(objectResponse, outputStream), headerMap);
         }
-        //指定范围时 先获取文件信息
-        StatObjectResponse statObjectResponse = minioHelper.statObject(bucketName, objectName);
-        long size = statObjectResponse.size();
-        //验证范围
+        // 指定范围时获取文件元信息（同对象名不可变，缓存元信息避免每个分片重复 HEAD）
+        ObjectStatMeta statMeta = getObjectStatMeta(bucketName, objectName);
+        long size = statMeta.size();
+        // 验证范围
         validateRange(range, size);
 
-        //如果范围是 -1 则表示从开始到结束
         long start = range.getStart();
-        long end = range.getEnd() == -1 ? size - 1 : range.getEnd();
+        long end = range.getEnd() == -1
+                ? Math.min(start + DEFAULT_RANGE_CHUNK_SIZE - 1, size - 1)
+                : Math.min(range.getEnd(), size - 1);
         long length = end - start + 1;
-        //设置请求头
-        headerMap.put(HttpHeaders.ACCEPT_RANGES,"bytes");
-        headerMap.put(HttpHeaders.CONTENT_TYPE, statObjectResponse.contentType());
-        headerMap.put(HttpHeaders.ETAG,statObjectResponse.etag());
-        headerMap.put(HttpHeaders.LAST_MODIFIED,statObjectResponse.lastModified().toString());
+        // 设置响应头
+        headerMap.put(HttpHeaders.ACCEPT_RANGES, "bytes");
+        if (statMeta.contentType() != null && !statMeta.contentType().isBlank()) {
+            headerMap.put(HttpHeaders.CONTENT_TYPE, statMeta.contentType());
+        }
+        if (statMeta.etag() != null && !statMeta.etag().isBlank()) {
+            headerMap.put(HttpHeaders.ETAG, formatEtag(statMeta.etag()));
+        }
+        if (statMeta.lastModified() != null) {
+            headerMap.put(HttpHeaders.LAST_MODIFIED, DateTimeFormatter.RFC_1123_DATE_TIME.format(statMeta.lastModified()));
+        }
         headerMap.put(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + size);
         headerMap.put(HttpHeaders.CONTENT_LENGTH, String.valueOf(length));
-        //读取
+        // 读取分片
         GetObjectResponse rangeObjectResponse = minioHelper.download(bucketName, objectName, start, length);
         return new FileStreamVO(outputStream -> streamFile(rangeObjectResponse, outputStream), headerMap);
     }
 
+    private ObjectStatMeta getObjectStatMeta(String bucketName, String objectName) {
+        String key = bucketName + "/" + objectName;
+        ObjectStatMeta cached = statCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        StatObjectResponse stat = minioHelper.statObject(bucketName, objectName);
+        ObjectStatMeta meta = new ObjectStatMeta(
+                stat.size(),
+                stat.contentType(),
+                stat.etag(),
+                stat.lastModified()
+        );
+        statCache.put(key, meta);
+        return meta;
+    }
+
+    private void copySafeHeader(GetObjectResponse response, Map<String, String> target, String headerName) {
+        String value = response.headers().get(headerName);
+        if (value != null && !value.isBlank()) {
+            target.put(headerName, value);
+        }
+    }
+
+    private String formatEtag(String etag) {
+        if (etag.startsWith("\"") && etag.endsWith("\"")) {
+            return etag;
+        }
+        return "\"" + etag + "\"";
+    }
+
     private void validateRange(FileRangeDTO range, long size) {
-        if (range.getStart() < 0 ||
-                (range.getEnd() != -1 && (range.getEnd() >= size || range.getEnd() < range.getStart()))) {
+        if (size <= 0 || range.getStart() < 0 || range.getStart() >= size ||
+                (range.getEnd() != -1 && range.getEnd() < range.getStart())) {
             throw new BusinessException("Invalid range: The range exceeds the file size.");
         }
     }
@@ -134,5 +191,8 @@ public class MinioFileServiceImpl extends AbstractFileService {
     @Override
     protected String bucketName() {
         return minioHelper.getBucketName();
+    }
+
+    private record ObjectStatMeta(long size, String contentType, String etag, ZonedDateTime lastModified) {
     }
 }

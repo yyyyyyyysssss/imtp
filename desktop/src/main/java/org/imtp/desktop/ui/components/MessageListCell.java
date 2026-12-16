@@ -33,6 +33,7 @@ import org.imtp.common.packet.MessageMetadata;
 import org.imtp.common.packet.MessageQuote;
 import org.imtp.desktop.component.OKHttpClientHelper;
 import org.imtp.desktop.enums.MessageStatus;
+import org.imtp.desktop.media.LocalMediaProxy;
 import org.imtp.desktop.media.MediaCache;
 import org.imtp.desktop.store.MessageItemModel;
 import org.imtp.desktop.ui.ThemeManager;
@@ -61,6 +62,7 @@ public class MessageListCell extends ListCell<MessageItemModel> {
     private static final double VIDEO_MAX_H = 200;
 
     private static MediaPlayer activeVoicePlayer;
+    private static String activeVoiceProxyUri;
     private static ContextMenu activeContextMenu;
 
     private final ListView<MessageItemModel> ownerListView;
@@ -947,9 +949,25 @@ public class MessageListCell extends ListCell<MessageItemModel> {
             if (activeVoicePlayer != null) {
                 activeVoicePlayer.stop();
                 activeVoicePlayer.dispose();
+                activeVoicePlayer = null;
             }
-            Media media = new Media(url);
+            if (activeVoiceProxyUri != null) {
+                LocalMediaProxy.getInstance().unregister(activeVoiceProxyUri);
+                activeVoiceProxyUri = null;
+            }
+            String playable = url;
+            if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                playable = LocalMediaProxy.getInstance().register(url);
+                activeVoiceProxyUri = playable;
+            }
+            Media media = new Media(playable);
             activeVoicePlayer = new MediaPlayer(media);
+            activeVoicePlayer.setOnEndOfMedia(() -> {
+                if (activeVoiceProxyUri != null) {
+                    LocalMediaProxy.getInstance().unregister(activeVoiceProxyUri);
+                    activeVoiceProxyUri = null;
+                }
+            });
             activeVoicePlayer.play();
         } catch (Exception e) {
             log.warn("Play voice failed: {}", e.getMessage());

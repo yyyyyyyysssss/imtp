@@ -22,7 +22,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.DoubleConsumer;
 import java.util.stream.Stream;
 
 /**
@@ -58,7 +60,8 @@ public final class MediaCache {
     // 失败 URL 负缓存：一旦加载失败（404/超时/损坏），不再反复请求
     private static final Set<String> FAILED_URLS = ConcurrentHashMap.newKeySet();
     private static final ConcurrentHashMap<String, CompletableFuture<Image>> IN_FLIGHT = new ConcurrentHashMap<>();
-    private static final Set<String> VIDEO_IN_FLIGHT = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentHashMap<String, CompletableFuture<Path>> VIDEO_IN_FLIGHT = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Set<DoubleConsumer>> VIDEO_PROGRESS_LISTENERS = new ConcurrentHashMap<>();
     private static final ExecutorService IO_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private MediaCache() {
@@ -282,7 +285,7 @@ public final class MediaCache {
 
     /**
      * 解析视频播放 URI：命中本地磁盘缓存则直接返回 file:// URI（0缓冲、拖动秒跳），
-     * 否则立刻返回远端流地址播放并后台去重缓存到本地磁盘供下次秒开。
+     * 否则返回进程内 LocalMediaProxy 地址边下边播，并同步后台去重缓存到本地磁盘供下次秒开。
      */
     public static String resolvePlayableVideoUri(String url) {
         if (url == null || url.isBlank()) {
@@ -292,8 +295,7 @@ public final class MediaCache {
         if (cached != null) {
             return cached.toUri().toString();
         }
-        cacheVideoAsync(url);
-        return url.trim();
+        return LocalMediaProxy.getInstance().register(url, true, null, null);
     }
 
     public static void cacheLocalVideoFile(String remoteUrl, File localFile) {
@@ -316,6 +318,42 @@ public final class MediaCache {
         });
     }
 
+    /**
+     * 确保视频已通过 OKHttpClientHelper 缓存到本地磁盘（支持 HTTPS 证书信任、鉴权头、实时下载进度回调与并发去重）。
+     * 若命中本地缓存则立即完成；若超过本地缓存上限则返回 null 供调用方回退流式播放；若网络/HTTP 异常则以异常完成。
+     */
+    public static CompletableFuture<Path> ensureVideoCached(String url, DoubleConsumer onProgress) {
+        if (url == null || url.isBlank()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("视频地址为空"));
+        }
+        Path cached = getCachedVideoFile(url);
+        if (cached != null) {
+            if (onProgress != null) {
+                onProgress.accept(1.0);
+            }
+            return CompletableFuture.completedFuture(cached);
+        }
+        String normalized = url.trim();
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            return CompletableFuture.failedFuture(new IOException("本地视频文件不存在: " + normalized));
+        }
+        Path target = videoDiskPathFor(normalized);
+        if (target == null) {
+            return CompletableFuture.failedFuture(new IOException("无法创建视频缓存路径"));
+        }
+        if (onProgress != null) {
+            VIDEO_PROGRESS_LISTENERS.computeIfAbsent(normalized, k -> ConcurrentHashMap.newKeySet()).add(onProgress);
+        }
+        CompletableFuture<Path> future = VIDEO_IN_FLIGHT.computeIfAbsent(normalized, k ->
+                CompletableFuture.supplyAsync(() -> downloadVideoToCache(normalized, target), IO_EXECUTOR)
+                        .whenComplete((p, err) -> {
+                            VIDEO_IN_FLIGHT.remove(k);
+                            VIDEO_PROGRESS_LISTENERS.remove(k);
+                        })
+        );
+        return future;
+    }
+
     public static void cacheVideoAsync(String url) {
         if (url == null || url.isBlank()) {
             return;
@@ -324,48 +362,81 @@ public final class MediaCache {
         if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
             return;
         }
-        Path target = videoDiskPathFor(normalized);
-        if (target == null || Files.exists(target) || !VIDEO_IN_FLIGHT.add(normalized)) {
-            return;
-        }
-        IO_EXECUTOR.submit(() -> {
-            Path tmp = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + ".tmp");
-            try {
-                Request req = new Request.Builder().url(normalized).get().build();
-                try (Response resp = OKHttpClientHelper.getInstance().rawClient().newCall(req).execute()) {
-                    if (!resp.isSuccessful() || resp.body() == null) {
-                        return;
-                    }
-                    long len = resp.body().contentLength();
-                    if (len > MAX_VIDEO_CACHE_BYTES) {
-                        return;
-                    }
-                    try (var in = resp.body().byteStream(); var out = Files.newOutputStream(tmp)) {
-                        byte[] buf = new byte[16 * 1024];
-                        long total = 0;
-                        int n;
-                        while ((n = in.read(buf)) != -1) {
-                            total += n;
-                            if (total > MAX_VIDEO_CACHE_BYTES) {
-                                return;
+        ensureVideoCached(normalized, null).exceptionally(ex -> {
+            log.debug("Background video cache skipped for {}: {}", normalized, ex.getMessage());
+            return null;
+        });
+    }
+
+    private static Path downloadVideoToCache(String normalized, Path target) {
+        Path tmp = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + ".tmp");
+        try {
+            if (target.getParent() != null) {
+                Files.createDirectories(target.getParent());
+            }
+            Request req = new Request.Builder().url(normalized).get().build();
+            okhttp3.OkHttpClient videoClient = OKHttpClientHelper.getInstance()
+                    .rawClient()
+                    .newBuilder()
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .build();
+            try (Response resp = videoClient.newCall(req).execute()) {
+                if (!resp.isSuccessful() || resp.body() == null) {
+                    throw new IOException("HTTP " + resp.code());
+                }
+                long contentLen = resp.body().contentLength();
+                if (contentLen > MAX_VIDEO_CACHE_BYTES) {
+                    log.info("Video size {} exceeds local cache limit {}, fallback to streaming", contentLen, MAX_VIDEO_CACHE_BYTES);
+                    return null;
+                }
+                try (var in = resp.body().byteStream(); var out = Files.newOutputStream(tmp)) {
+                    byte[] buf = new byte[64 * 1024];
+                    long total = 0;
+                    int lastPercent = -1;
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > MAX_VIDEO_CACHE_BYTES) {
+                            return null;
+                        }
+                        out.write(buf, 0, n);
+                        if (contentLen > 0) {
+                            int percent = (int) Math.min(99, (total * 100) / contentLen);
+                            if (percent != lastPercent) {
+                                lastPercent = percent;
+                                notifyVideoProgress(normalized, percent / 100.0);
                             }
-                            out.write(buf, 0, n);
                         }
                     }
-                    if (Files.exists(tmp) && Files.size(tmp) > 0) {
-                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-                    }
                 }
-            } catch (Exception e) {
-                log.debug("Background video cache skipped for {}: {}", normalized, e.getMessage());
-            } finally {
-                try {
-                    Files.deleteIfExists(tmp);
-                } catch (Exception ignored) {
+                if (!Files.exists(tmp) || Files.size(tmp) == 0) {
+                    throw new IOException("下载的视频内容为空");
                 }
-                VIDEO_IN_FLIGHT.remove(normalized);
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                notifyVideoProgress(normalized, 1.0);
+                return target;
             }
-        });
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        } finally {
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static void notifyVideoProgress(String url, double progress) {
+        Set<DoubleConsumer> listeners = VIDEO_PROGRESS_LISTENERS.get(url);
+        if (listeners == null || listeners.isEmpty()) {
+            return;
+        }
+        for (DoubleConsumer listener : listeners) {
+            try {
+                listener.accept(progress);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private static Image fetchAndDecode(String url, double reqW, double reqH) {
@@ -508,6 +579,21 @@ public final class MediaCache {
         if (lower.endsWith(".gif")) return ".gif";
         if (lower.endsWith(".bmp")) return ".bmp";
         return ".jpg";
+    }
+
+    static long maxVideoCacheBytes() {
+        return MAX_VIDEO_CACHE_BYTES;
+    }
+
+    static Path videoCacheTargetPath(String url) {
+        if (url == null || url.isBlank()) {
+            return null;
+        }
+        String normalized = url.trim();
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            return null;
+        }
+        return videoDiskPathFor(normalized);
     }
 
     private static Path videoDiskPathFor(String url) {

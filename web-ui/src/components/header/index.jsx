@@ -4,7 +4,7 @@ import { CloseOutlined, MinusOutlined, SearchOutlined } from '@ant-design/icons'
 import { Flex, Input } from "antd";
 import './index.less';
 import { logout } from '../../api/ApiService';
-import Cookies from 'js-cookie';
+import { clearSession } from '../../utils/authSession';
 import { useNavigate } from 'react-router-dom';
 import { WindowMaximizeOutlined, WindowRecoveryOutlined } from '../customIcon';
 
@@ -40,8 +40,7 @@ const Header = React.memo(({ panel, windowMaximize, windowRecovery, isMaximized 
             logout()
                 .then(
                     (res) => {
-                        Cookies.remove('accessToken');
-                        Cookies.remove('refreshToken');
+                        clearSession();
                         navigate('/login')
                     },
                     (error) => {

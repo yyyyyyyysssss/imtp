@@ -15,10 +15,6 @@ import org.imtp.api.enums.LoginType;
 @Setter
 public class LoginDTO {
 
-    public LoginDTO(){
-        this.rememberMe = 0;
-    }
-
     private String username;
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
@@ -27,11 +23,4 @@ public class LoginDTO {
     private LoginType loginType = LoginType.NORMAL;
 
     private ClientType clientType = ClientType.WEB;
-
-    //是否勾选记住我 1 勾选  0未勾选
-    private Integer rememberMe;
-
-    public boolean rememberMe(){
-        return rememberMe != null && rememberMe == 1;
-    }
 }

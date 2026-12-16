@@ -9,7 +9,7 @@ import org.imtp.api.enums.TokenType;
 
 public interface TokenService {
 
-    TokenInfo generate(User user, ClientType clientType, boolean rememberMe);
+    TokenInfo generate(User user, ClientType clientType);
 
     void revokeToken(String token);
 

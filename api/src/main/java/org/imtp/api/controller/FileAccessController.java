@@ -50,23 +50,26 @@ public class FileAccessController {
         String objectName = getObjectName(request,bucketName);
         boolean isDownload = type != null && (type.equalsIgnoreCase("download") || type.equalsIgnoreCase("d"));
         HttpStatus status = HttpStatus.OK;
-        // 处理 ETag，避免重复加载 url生成后不在变所以不需要检查etag直接返回304
-        if(etag != null && !etag.isEmpty()){
-            HttpHeaders headers = new HttpHeaders();
-            headers.set(HttpHeaders.ETAG, etag);
-            return ResponseEntity
-                    .status(HttpStatus.NOT_MODIFIED)
-                    .headers(headers)
-                    .build();
-        }
-        // 处理基于最后修改时间的 304 响应
-        if (ifModifiedSince != null) {
-            HttpHeaders headers = new HttpHeaders();
-            headers.set(HttpHeaders.LAST_MODIFIED, ifModifiedSince);
-            return ResponseEntity
-                    .status(HttpStatus.NOT_MODIFIED)
-                    .headers(headers)
-                    .build();
+        // 非分片请求才直接返回 304，避免干扰视频播放器的 Range 206 请求
+        if (range == null || range.isEmpty()) {
+            // 处理 ETag，避免重复加载 url生成后不在变所以不需要检查etag直接返回304
+            if (etag != null && !etag.isEmpty()) {
+                HttpHeaders headers = new HttpHeaders();
+                headers.set(HttpHeaders.ETAG, etag);
+                return ResponseEntity
+                        .status(HttpStatus.NOT_MODIFIED)
+                        .headers(headers)
+                        .build();
+            }
+            // 处理基于最后修改时间的 304 响应
+            if (ifModifiedSince != null) {
+                HttpHeaders headers = new HttpHeaders();
+                headers.set(HttpHeaders.LAST_MODIFIED, ifModifiedSince);
+                return ResponseEntity
+                        .status(HttpStatus.NOT_MODIFIED)
+                        .headers(headers)
+                        .build();
+            }
         }
         HttpHeaders httpHeaders = new HttpHeaders();
         FileRangeDTO fileRangeDTO = parseRange(range);

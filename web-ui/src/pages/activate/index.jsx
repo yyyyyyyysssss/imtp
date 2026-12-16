@@ -1,19 +1,18 @@
 import React, { } from 'react'
 import { Flex, Button, Image, Input, Form,message } from "antd"
 import deviceImg from '../../assets/img/devices.png'
-import Cookies from 'js-cookie'
 import httpWrapper from '../../api/axiosWrapper'
 
 const Activate = () => {
     const [form] = Form.useForm();
 
     const active = (values) => {
-        const token = Cookies.get("accessToken");
         const activeCode = values.activeCode;
-        const requestUrl = httpWrapper.getUri() + '/oauth2/device_verification?user_code=' + activeCode + '&access_token=' + token;
+        const requestUrl = httpWrapper.getUri() + '/oauth2/device_verification?user_code=' + activeCode;
         fetch(requestUrl,{
             method: 'get',
-            redirect: "follow"
+            redirect: "follow",
+            credentials: 'include'
         }).then(
             res => {
                 if(res.redirected){

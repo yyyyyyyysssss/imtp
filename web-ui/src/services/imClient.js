@@ -1,6 +1,5 @@
 import env from '../env';
 import { Command } from '../enum';
-import { getToken } from '../router/AuthProvider';
 
 export const IMConnectionStatus = Object.freeze({
     CONNECTING: 'CONNECTING',
@@ -146,11 +145,8 @@ class IMClient {
             if (this.ws !== ws) {
                 return;
             }
+            // Web 端在 WebSocket HTTP Upgrade 握手时由浏览器自动携带 HttpOnly Cookie，无需首帧发送明文 token
             this._setStatus(IMConnectionStatus.OPEN);
-            const token = getToken();
-            if (token) {
-                ws.send(token);
-            }
         };
 
         ws.onmessage = (event) => {
