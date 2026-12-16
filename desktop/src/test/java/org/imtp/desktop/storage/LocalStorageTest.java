@@ -145,6 +145,97 @@ public class LocalStorageTest {
             MessageItemModel latestAfterDel = db.loadLatestMessage(1001L).join();
             Assert.assertNotNull(latestAfterDel);
             Assert.assertEquals(Long.valueOf(50000L), latestAfterDel.getId());
+
+            // 5. 验证三游标独立维护与空洞防漏：syncedSeq=100 先收到 102 ACK 时绝不越级推进 localSeq，重启重载仍能触发补拉 101
+            SessionModel gapSession = new SessionModel();
+            gapSession.setId(2001L);
+            gapSession.setUserId(testUid);
+            gapSession.setReceiverUserId(3003L);
+            gapSession.setConversationId("S:3003_999999");
+            gapSession.setDeliveryMethod(DeliveryMethod.SINGLE);
+            gapSession.setName("短笛");
+            gapSession.setLocalSeq(100L);
+            gapSession.setServerMaxSeq(100L);
+            gapSession.setReadSeq(100L);
+
+            MessageItemModel m100 = new MessageItemModel();
+            m100.setId(60100L);
+            m100.setSessionId(2001L);
+            m100.setSeq(100L);
+            m100.setSenderId(3003L);
+            m100.setReceiverId(testUid);
+            m100.setType(MessageType.TEXT);
+            m100.setDeliveryMethod(DeliveryMethod.SINGLE);
+            m100.setContent("msg-100");
+            m100.setTimestamp(1734000100000L);
+            m100.setStatus(MessageStatus.DELIVERED);
+
+            MessageItemModel m102 = new MessageItemModel();
+            m102.setId(60102L);
+            m102.setSessionId(2001L);
+            m102.setSeq(102L);
+            m102.setSenderId(testUid);
+            m102.setReceiverId(3003L);
+            m102.setSelf(true);
+            m102.setType(MessageType.TEXT);
+            m102.setDeliveryMethod(DeliveryMethod.SINGLE);
+            m102.setContent("msg-102-ack-first");
+            m102.setTimestamp(1734000102000L);
+            m102.setStatus(MessageStatus.DELIVERED);
+
+            // 收到 102 时存在空洞（101 未到）：localSeq 必须保持 100，serverMaxSeq 推进到 102
+            Assert.assertFalse(gapSession.advanceLocalSeqContinuous(102L));
+            Assert.assertEquals(100L, gapSession.getLocalSeq());
+            Assert.assertEquals(102L, gapSession.getServerMaxSeq());
+            Assert.assertEquals(100L, gapSession.getReadSeq());
+            Assert.assertTrue(gapSession.hasSeqGap());
+            Assert.assertTrue(gapSession.needsOfflineSync());
+
+            db.upsertSessionAsync(gapSession);
+            db.upsertMessagesAsync(List.of(m100, m102), gapSession.getConversationId());
+
+            // 模拟重启后从 SQLite 重新加载：即便 messages 表已有 102，localSeq 仍保持 100、serverMaxSeq=102，必触发补洞
+            SessionModel reloadedGap = db.loadSessions().join().stream()
+                    .filter(s -> Long.valueOf(2001L).equals(s.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            Assert.assertEquals(100L, reloadedGap.getLocalSeq());
+            Assert.assertEquals(102L, reloadedGap.getServerMaxSeq());
+            Assert.assertTrue(reloadedGap.hasSeqGap());
+            Assert.assertTrue(reloadedGap.needsOfflineSync());
+
+            // 补回迟到的 101 后，沿着内存链自动连续推进 localSeq 到 102
+            MessageItemModel m101 = new MessageItemModel();
+            m101.setId(60101L);
+            m101.setSessionId(2001L);
+            m101.setSeq(101L);
+            reloadedGap.getMessages().addAll(List.of(m100, m101, m102));
+            Assert.assertTrue(reloadedGap.advanceLocalSeqContinuous(101L));
+            reloadedGap.reconcileContiguousLocalSeq();
+            Assert.assertEquals(102L, reloadedGap.getLocalSeq());
+            Assert.assertFalse(reloadedGap.hasSeqGap());
+
+            // 6. 验证实时消息与分页补拉分离：存在大空洞(102 -> 260)时，第 1 页(103..200)仅推进到 200，绝不因内存中已有 260 而跳过 201..259
+            MessageItemModel m260 = new MessageItemModel();
+            m260.setId(60260L);
+            m260.setSessionId(2001L);
+            m260.setSeq(260L);
+            reloadedGap.getMessages().add(m260);
+            Assert.assertFalse(reloadedGap.advanceLocalSeqContinuous(260L));
+            Assert.assertEquals(102L, reloadedGap.getLocalSeq());
+            Assert.assertEquals(260L, reloadedGap.getServerMaxSeq());
+
+            // 模拟分页补拉第 1 页返回 103..200：只按本页权威最大 seq=200 推进
+            reloadedGap.advanceLocalSeq(200L);
+            reloadedGap.reconcileContiguousLocalSeq();
+            Assert.assertEquals(200L, reloadedGap.getLocalSeq());
+            Assert.assertTrue(reloadedGap.hasSeqGap());
+
+            // 模拟分页补拉第 2 页返回 201..260：推进到 260 并闭合空洞
+            reloadedGap.advanceLocalSeq(260L);
+            reloadedGap.reconcileContiguousLocalSeq();
+            Assert.assertEquals(260L, reloadedGap.getLocalSeq());
+            Assert.assertFalse(reloadedGap.hasSeqGap());
         } finally {
             db.close().join();
             AppSettingsStore.update(s -> s.setCustomDataDir(prevCustomDataDir != null ? prevCustomDataDir : ""));

@@ -86,6 +86,14 @@
           AND user_id = #{userId}
     </update>
 
+    <insert id="insertIgnore">
+        INSERT IGNORE INTO im_session (
+            id, user_id, receiver_user_id, delivery_method, is_deleted, read_seq, last_msg_id, last_msg_time
+        ) VALUES (
+            #{id}, #{userId}, #{receiverUserId}, #{deliveryMethod}, #{isDeleted}, #{readSeq}, #{lastMsgId}, #{lastMsgTime}
+        )
+    </insert>
+
     <update id="touchSessionOnMessage">
         UPDATE im_session
         SET is_deleted = 0,

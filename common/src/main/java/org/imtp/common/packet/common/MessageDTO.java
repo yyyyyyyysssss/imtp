@@ -15,6 +15,7 @@ import org.imtp.common.utils.ConversationIdUtil;
 public class MessageDTO {
 
     private Long id;
+    private Long clientMsgId;
     private Long senderUserId;
     private Long receiverUserId;
     private String conversationId;
@@ -29,6 +30,7 @@ public class MessageDTO {
 
     public MessageDTO(ChatMessagePacket packet) {
         this.id = packet.getMsgId() > 0 ? packet.getMsgId() : null;
+        this.clientMsgId = packet.getAckId() > 0 ? packet.getAckId() : null;
         this.senderUserId = packet.getSender();
         this.receiverUserId = packet.getReceiver();
         this.conversationId = ConversationIdUtil.of(packet.getSender(), packet.getReceiver(), packet.isGroup());

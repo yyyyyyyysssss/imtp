@@ -263,13 +263,25 @@ public final class LocalDatabase {
                     m.setLastMsgTime(rs.getLong("last_msg_time"));
                     m.setUnreadCount(rs.getInt("unread_count"));
                     m.setReadSeq(rs.getLong("read_seq"));
+                    long storedSyncedSeq = rs.getLong("local_seq");
                     int msgCount = rs.getInt("local_msg_count");
                     long msgMaxSeq = rs.getLong("msg_max_seq");
                     long msgMaxTs = rs.getLong("msg_max_ts");
                     m.setLocalMsgCount(msgCount);
-                    // 仅以本地实际落盘消息为准校准 localSeq 与 localLastMsgTime，绝不因旧缓存虚高导致漏拉离线消息
-                    m.setLocalSeq(msgCount > 0 ? Math.max(0L, msgMaxSeq) : 0L);
-                    m.setLocalLastMsgTime(msgCount > 0 ? Math.max(0L, msgMaxTs) : 0L);
+                    // 三游标独立校准：
+                    // - localSeq (syncedSeq) 取持久化连续水位与本地消息最大 seq 的较小值，绝不越过未补齐空洞（如 synced=100、消息表有 102）
+                    // - serverMaxSeq (maxKnownSeq) 至少等于本地消息最大 seq，确保重启后 102 > 100 自动触发补洞
+                    if (msgCount > 0) {
+                        long effectiveSynced = storedSyncedSeq > 0
+                                ? Math.min(storedSyncedSeq, Math.max(0L, msgMaxSeq))
+                                : Math.max(0L, msgMaxSeq);
+                        m.setLocalSeq(Math.max(0L, effectiveSynced));
+                        m.advanceServerMaxSeq(Math.max(0L, msgMaxSeq));
+                        m.setLocalLastMsgTime(Math.max(0L, msgMaxTs));
+                    } else {
+                        m.setLocalSeq(0L);
+                        m.setLocalLastMsgTime(0L);
+                    }
                     m.setHistoryExhausted(rs.getInt("history_exhausted") == 1);
                     m.setHasMore(!m.isHistoryExhausted());
                     m.refreshPreview();

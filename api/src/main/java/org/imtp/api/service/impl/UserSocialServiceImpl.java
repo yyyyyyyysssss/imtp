@@ -20,6 +20,7 @@ import org.imtp.common.enums.DeliveryMethod;
 import org.imtp.common.enums.SystemNotifyType;
 import org.imtp.common.packet.body.*;
 import org.imtp.common.packet.common.MessageDTO;
+import org.imtp.common.packet.common.MessageSaveResult;
 import org.imtp.common.packet.common.SystemNotifyEvent;
 import org.imtp.common.utils.ConversationIdUtil;
 import org.imtp.common.utils.JsonUtil;
@@ -27,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -303,7 +305,8 @@ public class UserSocialServiceImpl implements UserSocialService {
     }
 
     @Override
-    public Long saveMessage(MessageDTO messageDTO) {
+    @Transactional(rollbackFor = Exception.class)
+    public MessageSaveResult saveMessage(MessageDTO messageDTO) {
         String conversationId = messageDTO.getConversationId();
         if ((conversationId == null || conversationId.isBlank())
                 && messageDTO.getSenderUserId() != null
@@ -319,10 +322,14 @@ public class UserSocialServiceImpl implements UserSocialService {
                 : IdGen.genId();
         long nowMs = System.currentTimeMillis();
         Long msgSeq = messageDTO.getSeq();
+        Long clientMsgId = messageDTO.getClientMsgId() != null && messageDTO.getClientMsgId() > 0
+                ? messageDTO.getClientMsgId()
+                : null;
 
-        // 消息保存（支持按 msgId / uk_conv_seq 幂等防重）
+        // 消息保存（通过 uk_sender_client_msg / 主键 / uk_conv_seq 实现数据库级最终幂等防重）
         Message message = new Message();
         message.setId(msgId);
+        message.setClientMsgId(clientMsgId);
         message.setSenderUserId(messageDTO.getSenderUserId());
         message.setReceiverUserId(messageDTO.getReceiverUserId());
         message.setConversationId(conversationId);
@@ -338,9 +345,16 @@ public class UserSocialServiceImpl implements UserSocialService {
                 throw new BusinessException("saveMessage error");
             }
         } catch (DuplicateKeyException e) {
+            Message existing = findExistingDuplicateMessage(
+                    messageDTO.getSenderUserId(), clientMsgId, msgId, conversationId, msgSeq);
+            if (existing != null) {
+                log.info("DB idempotent hit: sender={}, clientMsgId={} -> existing msgId={}, seq={}",
+                        messageDTO.getSenderUserId(), clientMsgId, existing.getId(), existing.getSeq());
+                return new MessageSaveResult(existing.getId(), existing.getSeq(), true);
+            }
             log.debug("Duplicate message ignored: id={}, conversationId={}, seq={}",
                     msgId, conversationId, msgSeq);
-            return msgId;
+            return new MessageSaveResult(msgId, msgSeq, true);
         }
         if (conversationId != null && msgSeq != null && msgSeq > 0) {
             conversationSeqMapper.upsertMaxSeq(conversationId, msgSeq);
@@ -417,7 +431,41 @@ public class UserSocialServiceImpl implements UserSocialService {
             userMessageBoxes.add(inboxUserMessageBox);
         }
         userMessageBoxService.saveBatch(userMessageBoxes);
-        return message.getId();
+        return new MessageSaveResult(message.getId(), msgSeq, false);
+    }
+
+    private Message findExistingDuplicateMessage(
+            Long senderUserId,
+            Long clientMsgId,
+            long msgId,
+            String conversationId,
+            Long seq) {
+        if (senderUserId != null && clientMsgId != null && clientMsgId > 0) {
+            QueryWrapper<Message> qw = new QueryWrapper<>();
+            qw.select("id", "seq")
+                    .eq("sender_user_id", senderUserId)
+                    .eq("client_msg_id", clientMsgId)
+                    .last("LIMIT 1");
+            Message found = messageMapper.selectOne(qw);
+            if (found != null) {
+                return found;
+            }
+        }
+        if (msgId > 0) {
+            Message byId = messageMapper.selectById(msgId);
+            if (byId != null) {
+                return byId;
+            }
+        }
+        if (conversationId != null && !conversationId.isBlank() && seq != null && seq > 0) {
+            QueryWrapper<Message> qw = new QueryWrapper<>();
+            qw.select("id", "seq")
+                    .eq("conversation_id", conversationId)
+                    .eq("seq", seq)
+                    .last("LIMIT 1");
+            return messageMapper.selectOne(qw);
+        }
+        return null;
     }
 
     private Long ensureAndTouchSession(
@@ -442,24 +490,23 @@ public class UserSocialServiceImpl implements UserSocialService {
                 .lastMsgId(lastMsgId)
                 .lastMsgTime(lastMsgTime)
                 .build();
-        try {
-            sessionMapper.insert(created);
+        int inserted = sessionMapper.insertIgnore(created);
+        if (inserted > 0) {
             return created.getId();
-        } catch (DuplicateKeyException e) {
-            try (HintManager hintManager = HintManager.getInstance()) {
-                hintManager.setWriteRouteOnly();
-                QueryWrapper<Session> qw = new QueryWrapper<Session>()
-                        .select("id")
-                        .eq("user_id", userId)
-                        .eq("receiver_user_id", receiverUserId);
-                Session concurrent = sessionMapper.selectOne(qw);
-                if (concurrent != null) {
-                    sessionMapper.touchSessionOnMessage(concurrent.getId(), lastMsgId, lastMsgTime, advanceReadSeq);
-                    return concurrent.getId();
-                }
-            }
-            throw e;
         }
+        try (HintManager hintManager = HintManager.getInstance()) {
+            hintManager.setWriteRouteOnly();
+            QueryWrapper<Session> qw = new QueryWrapper<Session>()
+                    .select("id")
+                    .eq("user_id", userId)
+                    .eq("receiver_user_id", receiverUserId);
+            Session concurrent = sessionMapper.selectOne(qw);
+            if (concurrent != null) {
+                sessionMapper.touchSessionOnMessage(concurrent.getId(), lastMsgId, lastMsgTime, advanceReadSeq);
+                return concurrent.getId();
+            }
+        }
+        throw new BusinessException("Failed to create or locate session for user=" + userId + ", receiver=" + receiverUserId);
     }
 
     private List<String> getUserIdByDeliveryMethod(String id, DeliveryMethod deliveryMethod) {

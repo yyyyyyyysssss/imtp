@@ -29,15 +29,18 @@ public class MessageSequenceService {
     public record AssignedMeta(long msgId, long seq, boolean duplicate) {
     }
 
-    private static final long DEDUP_TTL_SECONDS = 300L;
+    private static final long DEDUP_TTL_SECONDS = 86_400L; // 24小时热路径去重，叠加 DB uk_sender_client_msg 永久兜底
     private static final Duration SEQ_LOCK_TTL = Duration.ofSeconds(5);
     private static final int MAX_LOCK_RETRIES = 20;
 
     /**
      * KEYS[1] = dedupKey（无 ackId 时为空串 ""），KEYS[2] = seqKey
-     * ARGV[1] = candidateMsgId，ARGV[2] = dedupTtlSeconds
+     * ARGV[1] = candidateMsgId
+     * 重要：此处仅读取已提交的去重键、绝不提前写入去重键；
+     * 去重键由 ChatMessageHandler 在数据库事务提交成功后通过 cacheDedup 写入，
+     * 彻底消除“未落库前并发重试命中 Redis 返回假 ACK”及“落库前进程宕机残留脏键”窗口。
      * 返回值：
-     * - "DUP:<msgId>:<seq>" 命中去重
+     * - "DUP:<msgId>:<seq>" 命中已落库去重记录
      * - "OK:<msgId>:<seq>" 新分配成功
      * - "MISS" seqKey 不存在，需回源 DB 初始化
      */
@@ -48,9 +51,7 @@ public class MessageSequenceService {
                     "end " +
                     "if redis.call('EXISTS', KEYS[2]) == 0 then return 'MISS' end " +
                     "local seq = redis.call('INCR', KEYS[2]) " +
-                    "local val = ARGV[1] .. ':' .. tostring(seq) " +
-                    "if KEYS[1] ~= '' then redis.call('SET', KEYS[1], val, 'EX', tonumber(ARGV[2])) end " +
-                    "return 'OK:' .. val",
+                    "return 'OK:' .. ARGV[1] .. ':' .. tostring(seq)",
             String.class);
 
     private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
@@ -78,16 +79,14 @@ public class MessageSequenceService {
         String result = stringRedisTemplate.execute(
                 ASSIGN_OR_REUSE_SCRIPT,
                 List.of(dedupKey, seqKey),
-                candidateMsgId,
-                String.valueOf(DEDUP_TTL_SECONDS));
+                candidateMsgId);
 
         if ("MISS".equals(result)) {
             initializeSeqFromDb(conversationId, seqKey);
             result = stringRedisTemplate.execute(
                     ASSIGN_OR_REUSE_SCRIPT,
                     List.of(dedupKey, seqKey),
-                    candidateMsgId,
-                    String.valueOf(DEDUP_TTL_SECONDS));
+                    candidateMsgId);
         }
 
         AssignedMeta parsed = parseLuaResult(result);
@@ -105,21 +104,46 @@ public class MessageSequenceService {
         return new AssignedMeta(Long.parseLong(candidateMsgId), fallbackSeq, false);
     }
 
+    public void cacheDedup(long sender, long ackId, long msgId, long seq) {
+        if (ackId <= 0 || msgId <= 0) {
+            return;
+        }
+        try {
+            String dedupKey = RedisKey.MSG_DEDUP + sender + ":" + ackId;
+            stringRedisTemplate.opsForValue().set(
+                    dedupKey,
+                    msgId + ":" + seq,
+                    Duration.ofSeconds(DEDUP_TTL_SECONDS)
+            );
+        } catch (Exception e) {
+            log.debug("Backfill Redis dedup key failed: sender={}, ackId={}, err={}", sender, ackId, e.getMessage());
+        }
+    }
+
+    public void evictDedup(long sender, long ackId) {
+        if (ackId <= 0) {
+            return;
+        }
+        try {
+            stringRedisTemplate.delete(RedisKey.MSG_DEDUP + sender + ":" + ackId);
+        } catch (Exception e) {
+            log.debug("Evict Redis dedup key failed: sender={}, ackId={}, err={}", sender, ackId, e.getMessage());
+        }
+    }
+
     public long nextSeq(String conversationId) {
         String seqKey = RedisKey.CONV_SEQ + conversationId;
         String res = stringRedisTemplate.execute(
                 ASSIGN_OR_REUSE_SCRIPT,
                 List.of("", seqKey),
-                "0",
-                String.valueOf(DEDUP_TTL_SECONDS)
+                "0"
         );
         if ("MISS".equals(res)) {
             initializeSeqFromDb(conversationId, seqKey);
             res = stringRedisTemplate.execute(
                     ASSIGN_OR_REUSE_SCRIPT,
                     List.of("", seqKey),
-                    "0",
-                    String.valueOf(DEDUP_TTL_SECONDS)
+                    "0"
             );
         }
         AssignedMeta meta = parseLuaResult(res);

@@ -27,6 +27,9 @@ public class Message {
     @TableId
     private Long id;
 
+    @TableField("client_msg_id")
+    private Long clientMsgId;
+
     @TableField("sender_user_id")
     private Long senderUserId;
 

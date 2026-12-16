@@ -2,6 +2,7 @@ package org.imtp.server.restclient;
 
 import org.imtp.common.packet.body.UserInfo;
 import org.imtp.common.packet.common.MessageDTO;
+import org.imtp.common.packet.common.MessageSaveResult;
 import org.imtp.common.response.Result;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -21,7 +22,7 @@ public interface ChatApi {
     Result<List<String>> userIds(@RequestParam(name = "groupId") String groupId);
 
     @PostExchange("/message")
-    Result<Long> message(@RequestBody MessageDTO messageDTO);
+    Result<MessageSaveResult> message(@RequestBody MessageDTO messageDTO);
 
     @GetExchange("/conversation/maxSeq")
     Result<Long> conversationMaxSeq(@RequestParam(name = "conversationId") String conversationId);

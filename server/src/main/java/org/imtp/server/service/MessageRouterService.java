@@ -9,6 +9,7 @@ import org.imtp.common.packet.ChatMessagePacket;
 import org.imtp.common.packet.MessageStateResponse;
 import org.imtp.common.packet.base.Packet;
 import org.imtp.common.packet.common.MessageDTO;
+import org.imtp.common.packet.common.MessageSaveResult;
 import org.imtp.common.response.Result;
 import org.imtp.server.config.RedisWrapper;
 import org.imtp.server.context.ChannelContextHolder;
@@ -86,18 +87,23 @@ public class MessageRouterService {
     }
 
     public void sendAck(Channel senderChannel, Long receiver, Long ackId, Long msgId, Long seq) {
+        sendAck(senderChannel, MessageState.DELIVERED, receiver, ackId, msgId, seq);
+    }
+
+    public void sendAck(Channel senderChannel, MessageState state, Long receiver, Long ackId, Long msgId, Long seq) {
         ChannelSession session = ChannelContextHolder.channelContext().getChannel(senderChannel);
         if (session != null && session.isActive()) {
-            session.sendMessage(new MessageStateResponse(MessageState.DELIVERED, receiver, ackId, msgId, seq));
+            session.sendMessage(new MessageStateResponse(state, receiver, ackId, msgId, seq));
         }
     }
 
     @CircuitBreaker(name = "commonBreaker", fallbackMethod = "saveChatMessageFallback")
-    public Long saveChatMessage(ChatMessagePacket packet) {
+    public MessageSaveResult saveChatMessage(ChatMessagePacket packet) {
         MessageDTO dto = new MessageDTO(packet);
-        Result<Long> result = chatApi.message(dto);
-        if (result != null && result.isSucceed()) {
-            log.debug("Save message succeed: id={}", result.getData());
+        Result<MessageSaveResult> result = chatApi.message(dto);
+        if (result != null && result.isSucceed() && result.getData() != null) {
+            log.debug("Save message succeed: id={}, seq={}, duplicate={}",
+                    result.getData().getMsgId(), result.getData().getSeq(), result.getData().isDuplicate());
             return result.getData();
         }
         log.error("Save message failed: {}", result != null ? result.getMessage() : "null response");
@@ -105,7 +111,7 @@ public class MessageRouterService {
     }
 
     @SuppressWarnings("unused")
-    private Long saveChatMessageFallback(ChatMessagePacket packet, Throwable throwable) {
+    private MessageSaveResult saveChatMessageFallback(ChatMessagePacket packet, Throwable throwable) {
         log.error("Save message circuit breaker fallback: ackId={}, err={}",
                 packet.getAckId(), throwable.getMessage());
         return null;

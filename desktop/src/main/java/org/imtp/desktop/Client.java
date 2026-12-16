@@ -19,8 +19,12 @@ import org.imtp.desktop.handler.AuthenticationHandler;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 @Slf4j
@@ -32,6 +36,9 @@ public class Client implements Runnable {
         CLOSED
     }
 
+    /** 指数退避基准阶梯（毫秒）：1s -> 2s -> 4s -> 8s -> 16s -> 30s 上限 */
+    private static final long[] BACKOFF_STEPS_MS = {1000L, 2000L, 4000L, 8000L, 16000L, 30000L};
+
     private final TokenInfo tokenInfo;
     private final EventLoopGroup group;
     private final Bootstrap bootstrap;
@@ -40,6 +47,9 @@ public class Client implements Runnable {
     private volatile ChannelHandler channelHandler;
     private final ServerAddress serverAddress;
     private final AtomicBoolean stopped = new AtomicBoolean(false);
+    private final AtomicBoolean connecting = new AtomicBoolean(false);
+    private final AtomicInteger reconnectAttempt = new AtomicInteger(0);
+    private final AtomicReference<ScheduledFuture<?>> reconnectTaskRef = new AtomicReference<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "imtp-reconnect");
         t.setDaemon(true);
@@ -82,9 +92,13 @@ public class Client implements Runnable {
                         pipeline.addLast(new ChannelInboundHandlerAdapter() {
                             @Override
                             public void channelInactive(ChannelHandlerContext ctx) throws Exception {
-                                notifyState(ConnectionState.CLOSED);
-                                if (!stopped.get()) {
-                                    scheduleReconnect(2);
+                                // 仅处理当前活跃连接的断链事件，防止旧失效 Channel 的延迟回调误触发重连
+                                if (ctx.channel() == activeChannel) {
+                                    activeChannel = null;
+                                    notifyState(ConnectionState.CLOSED);
+                                    if (!stopped.get()) {
+                                        scheduleReconnect();
+                                    }
                                 }
                                 super.channelInactive(ctx);
                             }
@@ -114,10 +128,42 @@ public class Client implements Runnable {
     }
 
     public void notifyAuthenticated(boolean isReconnect) {
+        // 仅在真正鉴权通过后归零退避计数，避免 TCP 通但鉴权失败时退化成高频死循环
+        reconnectAttempt.set(0);
+        cancelPendingReconnect();
         notifyState(ConnectionState.AUTHENTICATED);
         if (isReconnect && reconnectListener != null) {
             reconnectListener.run();
         }
+    }
+
+    /**
+     * 主动立即重连（例如用户发送消息发现断链或手动点击重连时，跳过当前长退避等待）
+     */
+    public void reconnectNow() {
+        if (stopped.get()) {
+            return;
+        }
+        Channel ch = this.activeChannel;
+        if (ch != null && ch.isActive()) {
+            return;
+        }
+        reconnectAttempt.set(0);
+        cancelPendingReconnect();
+        if (!connecting.get()) {
+            scheduler.execute(this::connect);
+        }
+    }
+
+    /**
+     * 计算带 ±25% 随机抖动的指数退避延迟（包级可见，供单元测试校验）
+     */
+    static long computeBackoffDelayMs(int attempt, double randomFactor) {
+        int idx = Math.min(Math.max(0, attempt), BACKOFF_STEPS_MS.length - 1);
+        long baseMs = BACKOFF_STEPS_MS[idx];
+        double clampedRandom = Math.max(0.0, Math.min(1.0, randomFactor));
+        double jitter = 0.75 + clampedRandom * 0.50; // [0.75, 1.25]
+        return Math.max(500L, Math.round(baseMs * jitter));
     }
 
     private void notifyState(ConnectionState state) {
@@ -131,17 +177,28 @@ public class Client implements Runnable {
         if (stopped.get()) {
             return;
         }
+        Channel existing = this.activeChannel;
+        if (existing != null && existing.isActive()) {
+            return;
+        }
+        if (!connecting.compareAndSet(false, true)) {
+            return;
+        }
+        cancelPendingReconnect();
         notifyState(ConnectionState.CONNECTING);
         try {
             ServiceInfo serviceInfo = serverAddress.serviceInfo();
             if (serviceInfo == null) {
-                log.warn("ServiceInfo unavailable, retrying...");
-                scheduleReconnect(2);
+                log.warn("ServiceInfo unavailable, scheduling backoff reconnect...");
+                connecting.set(false);
+                notifyState(ConnectionState.CLOSED);
+                scheduleReconnect();
                 return;
             }
             log.info("Connecting IMTP server: {}:{}", serviceInfo.getHost(), serviceInfo.getPort());
             ChannelFuture future = bootstrap.connect(serviceInfo.getHost(), serviceInfo.getPort());
             future.addListener((ChannelFutureListener) channelFuture -> {
+                connecting.set(false);
                 if (stopped.get()) {
                     if (channelFuture.isSuccess()) {
                         channelFuture.channel().close();
@@ -166,27 +223,51 @@ public class Client implements Runnable {
                         channel.writeAndFlush(new AuthenticationRequest(this.tokenInfo.getAccessToken()));
                     }
                 } else {
-                    log.warn("Connect failed, retrying in 2s...");
+                    log.warn("Connect failed, scheduling backoff reconnect...");
                     notifyState(ConnectionState.CLOSED);
-                    scheduleReconnect(2);
+                    scheduleReconnect();
                 }
             });
         } catch (Exception e) {
             log.error("Connect exception", e);
+            connecting.set(false);
             notifyState(ConnectionState.CLOSED);
-            scheduleReconnect(3);
+            scheduleReconnect();
         }
     }
 
-    private void scheduleReconnect(long delaySec) {
-        if (stopped.get()) {
+    private void scheduleReconnect() {
+        if (stopped.get() || connecting.get()) {
             return;
         }
-        scheduler.schedule(this::connect, delaySec, TimeUnit.SECONDS);
+        ScheduledFuture<?> existing = reconnectTaskRef.get();
+        if (existing != null && !existing.isDone()) {
+            return;
+        }
+        int attempt = reconnectAttempt.getAndIncrement();
+        long delayMs = computeBackoffDelayMs(attempt, ThreadLocalRandom.current().nextDouble());
+        log.info("Scheduling IMTP reconnect attempt #{} in {}ms", attempt + 1, delayMs);
+        ScheduledFuture<?> scheduled = scheduler.schedule(() -> {
+            reconnectTaskRef.set(null);
+            connect();
+        }, delayMs, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> prev = reconnectTaskRef.getAndSet(scheduled);
+        if (prev != null && prev != scheduled && !prev.isDone()) {
+            prev.cancel(false);
+        }
+    }
+
+    private void cancelPendingReconnect() {
+        ScheduledFuture<?> prev = reconnectTaskRef.getAndSet(null);
+        if (prev != null && !prev.isDone()) {
+            prev.cancel(false);
+        }
     }
 
     public void shutdown() {
         stopped.set(true);
+        cancelPendingReconnect();
+        connecting.set(false);
         notifyState(ConnectionState.CLOSED);
         try {
             if (activeChannel != null) {

@@ -24,6 +24,8 @@ public interface SessionMapper extends BaseMapper<Session> {
             @Param("sessionId") Long sessionId,
             @Param("readSeq") Long readSeq);
 
+    int insertIgnore(Session session);
+
     int touchSessionOnMessage(
             @Param("sessionId") Long sessionId,
             @Param("lastMsgId") Long lastMsgId,

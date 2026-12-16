@@ -11,6 +11,7 @@ import org.imtp.common.packet.body.UserFriendInfo;
 import org.imtp.common.packet.body.UserGroupInfo;
 import org.imtp.common.packet.body.UserSessionInfo;
 import org.imtp.common.packet.common.MessageDTO;
+import org.imtp.common.packet.common.MessageSaveResult;
 
 import java.util.List;
 
@@ -34,7 +35,7 @@ public interface UserSocialService {
 
     List<String> findUserIdByGroupId(String groupId);
 
-    Long saveMessage(MessageDTO messageDTO);
+    MessageSaveResult saveMessage(MessageDTO messageDTO);
 
     PageInfo<MessageInfo> findMessages(String userId, String sessionId, String prevMsgId, Integer pageNum, Integer pageSize);
 

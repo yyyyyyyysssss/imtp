@@ -35,6 +35,7 @@ import org.imtp.desktop.component.OKHttpClientHelper;
 import org.imtp.desktop.enums.MessageStatus;
 import org.imtp.desktop.media.LocalMediaProxy;
 import org.imtp.desktop.media.MediaCache;
+import org.imtp.desktop.store.ChatStore;
 import org.imtp.desktop.store.MessageItemModel;
 import org.imtp.desktop.ui.ThemeManager;
 import org.imtp.desktop.util.DateTimeFormatterUtil;
@@ -186,7 +187,14 @@ public class MessageListCell extends ListCell<MessageItemModel> {
         failedIcon.getStyleClass().add("ox-status-failed-icon");
         failedBadge.getStyleClass().add("ox-status-failed-badge");
         failedBadge.getChildren().add(failedIcon);
-        Tooltip.install(failedBadge, new Tooltip("发送失败"));
+        failedBadge.setCursor(javafx.scene.Cursor.HAND);
+        Tooltip.install(failedBadge, new Tooltip("发送失败，点击重发"));
+        failedBadge.setOnMouseClicked(e -> {
+            if (e.getButton() == MouseButton.PRIMARY && boundItem != null && boundItem.getStatus() == MessageStatus.FAILED) {
+                e.consume();
+                ChatStore.getInstance().resendFailedMessage(boundItem);
+            }
+        });
 
         statusBox.setAlignment(Pos.CENTER);
         statusBox.setMinWidth(22);

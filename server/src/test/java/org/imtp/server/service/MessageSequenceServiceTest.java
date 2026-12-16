@@ -54,8 +54,7 @@ class MessageSequenceServiceTest {
         when(stringRedisTemplate.execute(
                 any(RedisScript.class),
                 eq(List.of(RedisKey.MSG_DEDUP + "1001:999", RedisKey.CONV_SEQ + "S:1001_2002")),
-                eq("99999"),
-                eq("300")
+                eq("99999")
         )).thenReturn("DUP:88888:12");
 
         ChatMessagePacket packet = new ChatMessagePacket(MessageType.TEXT, "retry", null, 1001L, 2002L, 999L, false);
@@ -73,8 +72,7 @@ class MessageSequenceServiceTest {
         when(stringRedisTemplate.execute(
                 any(RedisScript.class),
                 eq(List.of(RedisKey.MSG_DEDUP + "1001:777", RedisKey.CONV_SEQ + "S:1001_2002")),
-                eq("70001"),
-                eq("300")
+                eq("70001")
         )).thenReturn("OK:70001:5");
 
         ChatMessagePacket packet = new ChatMessagePacket(MessageType.TEXT, "hello", null, 1001L, 2002L, 777L, false);
@@ -95,8 +93,7 @@ class MessageSequenceServiceTest {
         when(stringRedisTemplate.execute(
                 any(RedisScript.class),
                 eq(List.of("", seqKey)),
-                eq("0"),
-                eq("300")
+                eq("0")
         )).thenReturn("MISS", "OK:0:101");
         when(valueOperations.setIfAbsent(eq(lockKey), anyString(), any(Duration.class))).thenReturn(true);
         when(stringRedisTemplate.hasKey(seqKey)).thenReturn(false);

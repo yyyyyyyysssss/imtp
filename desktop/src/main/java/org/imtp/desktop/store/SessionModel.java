@@ -33,8 +33,11 @@ public class SessionModel {
     private String lastUserName;
     private MessageMetadata lastMessageMetadata;
 
+    /** 连续已同步水位（syncedSeq）：保证 1..localSeq 连续无遗漏，跳号消息不得直接推进该值 */
     private long localSeq = 0L;
+    /** 已知最大水位（maxKnownSeq）：会话列表摘要、实时推送或发送 ACK 见到的最高 seq */
     private long serverMaxSeq = 0L;
+    /** 用户已读水位（readSeq）：独立于同步水位与最大水位维护 */
     private long readSeq = 0L;
     private long oldestSeq = 0L;
     private long localLastMsgTime = 0L;
@@ -48,6 +51,7 @@ public class SessionModel {
     private boolean hasNewer = false;
     private boolean loadingNewer = false;
     private volatile boolean syncingDelta = false;
+    private volatile boolean gapSyncPending = false;
     private Long prevMsgId = null;
 
     // 记忆每个会话的滚动位置，切换会话再切回时不重置到底部
@@ -57,10 +61,60 @@ public class SessionModel {
 
     private final ObservableList<MessageItemModel> messages = FXCollections.observableArrayList();
 
+    /**
+     * 权威增量同步（syncMessages / 首屏拉取）确认 1..seq 连续齐备后推进连续同步水位
+     */
     public void advanceLocalSeq(long seq) {
         if (seq > this.localSeq) {
             this.localSeq = seq;
         }
+        advanceServerMaxSeq(seq);
+    }
+
+    /**
+     * 实时单条消息或发送 ACK 到达时尝试连续推进同步水位：
+     * - 始终更新 maxKnownSeq (serverMaxSeq)
+     * - 仅当连续（localSeq == 0 或 seq == localSeq + 1）时推进 localSeq
+     * - 若出现跳号（如 localSeq=100 收到 seq=102），保持 localSeq=100 不动并返回 false，交由补洞同步拉齐 101
+     */
+    public boolean advanceLocalSeqContinuous(long seq) {
+        if (seq <= 0) {
+            return true;
+        }
+        advanceServerMaxSeq(seq);
+        if (seq <= this.localSeq) {
+            return true;
+        }
+        if (this.localSeq == 0L || seq == this.localSeq + 1L) {
+            this.localSeq = seq;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 当迟到的空洞消息（如先到 102、后到 101）入列后，沿着内存消息链自动把连续同步水位向前推进到连续上限
+     */
+    public void reconcileContiguousLocalSeq() {
+        if (this.localSeq <= 0L || messages.isEmpty()) {
+            return;
+        }
+        boolean progressed = true;
+        while (progressed) {
+            progressed = false;
+            long expectedNext = this.localSeq + 1L;
+            for (MessageItemModel m : messages) {
+                if (m != null && m.getSeq() == expectedNext) {
+                    this.localSeq = expectedNext;
+                    progressed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    public boolean hasSeqGap() {
+        return this.serverMaxSeq > this.localSeq;
     }
 
     public void advanceServerMaxSeq(long seq) {

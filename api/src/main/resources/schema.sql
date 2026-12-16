@@ -57,6 +57,7 @@ CREATE TABLE `im_group_user`  (
 DROP TABLE IF EXISTS `im_msg`;
 CREATE TABLE `im_msg`  (
                            `id` bigint NOT NULL COMMENT '主键',
+                           `client_msg_id` bigint NULL DEFAULT NULL COMMENT '客户端幂等消息ID(ackId)',
                            `sender_user_id` bigint NULL DEFAULT NULL COMMENT '关联发送人用户id',
                            `receiver_user_id` bigint NULL DEFAULT NULL COMMENT '关联接收人用户id',
                            `conversation_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '逻辑会话ID: S:minUid_maxUid 或 G:groupId',
@@ -67,7 +68,8 @@ CREATE TABLE `im_msg`  (
                            `send_time` datetime NULL DEFAULT NULL COMMENT '发送时间',
                            `delivery_method` varchar(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '投递方式',
                            PRIMARY KEY (`id`) USING BTREE,
-                           UNIQUE INDEX `uk_conv_seq`(`conversation_id` ASC, `seq` ASC) USING BTREE
+                           UNIQUE INDEX `uk_conv_seq`(`conversation_id` ASC, `seq` ASC) USING BTREE,
+                           UNIQUE INDEX `uk_sender_client_msg`(`sender_user_id` ASC, `client_msg_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
 -- ----------------------------

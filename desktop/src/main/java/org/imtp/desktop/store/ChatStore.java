@@ -52,6 +52,9 @@ public class ChatStore implements Observer {
     private static final int SESSION_PAGE_SIZE = 50;
     private static final int BIG_GAP_THRESHOLD = 200;
     private static final int BATCH_SYNC_CHUNK_SIZE = 25;
+    /** 分级 ACK 超时重试阶梯：首传等 4s -> 重试1等 6s -> 重试2等 8s（总窗口 18s，全程复用原 ackId 幂等） */
+    static final long[] ACK_RETRY_DELAYS_MS = {4000L, 6000L, 8000L};
+    private static final int MAX_FAILED_OUTBOX_SIZE = 128;
     private static final Comparator<SessionModel> SESSION_ORDER = (a, b) -> {
         int cmp = Long.compare(b.getLastMsgTime(), a.getLastMsgTime());
         if (cmp != 0) {
@@ -60,6 +63,25 @@ public class ChatStore implements Observer {
         long idA = a.getId() != null ? a.getId() : 0L;
         long idB = b.getId() != null ? b.getId() : 0L;
         return Long.compare(idB, idA);
+    };
+    private static final Comparator<MessageItemModel> MESSAGE_ORDER = (a, b) -> {
+        long seqA = a != null ? a.getSeq() : 0L;
+        long seqB = b != null ? b.getSeq() : 0L;
+        if (seqA > 0 && seqB > 0) {
+            int seqCmp = Long.compare(seqA, seqB);
+            if (seqCmp != 0) {
+                return seqCmp;
+            }
+        }
+        long tsA = a != null ? a.getTimestamp() : 0L;
+        long tsB = b != null ? b.getTimestamp() : 0L;
+        int tsCmp = Long.compare(tsA, tsB);
+        if (tsCmp != 0) {
+            return tsCmp;
+        }
+        long idA = a != null && a.getId() != null ? a.getId() : 0L;
+        long idB = b != null && b.getId() != null ? b.getId() : 0L;
+        return Long.compare(idA, idB);
     };
     private static final ChatStore INSTANCE = new ChatStore();
 
@@ -87,8 +109,8 @@ public class ChatStore implements Observer {
     private final Map<Long, SessionModel> sessionByReceiver = new ConcurrentHashMap<>();
     private final Map<Long, UserFriendInfo> friendById = new ConcurrentHashMap<>();
     private final Map<Long, UserGroupInfo> groupById = new ConcurrentHashMap<>();
-    private final Map<Long, MessageItemModel> pendingAckMap = new ConcurrentHashMap<>();
-    private final Map<Long, ScheduledFuture<?>> ackTimeoutMap = new ConcurrentHashMap<>();
+    private final Map<Long, PendingAckEntry> pendingAckMap = new ConcurrentHashMap<>();
+    private final Map<Long, ChatMessagePacket> failedOutboxMap = new ConcurrentHashMap<>();
     private final Map<Long, ScheduledFuture<?>> pendingReadReportMap = new ConcurrentHashMap<>();
     private final Map<Long, Long> lastReportedReadSeqMap = new ConcurrentHashMap<>();
 
@@ -455,7 +477,15 @@ public class ChatStore implements Observer {
             needFollowUp.addAll(locked);
         } finally {
             for (SessionModel s : locked) {
-                s.setSyncingDelta(false);
+                boolean pendingRerun;
+                synchronized (s) {
+                    s.setSyncingDelta(false);
+                    pendingRerun = s.isGapSyncPending() && s.needsOfflineSync();
+                    s.setGapSyncPending(false);
+                }
+                if (pendingRerun && !needFollowUp.contains(s)) {
+                    needFollowUp.add(s);
+                }
             }
         }
 
@@ -505,7 +535,8 @@ public class ChatStore implements Observer {
             return;
         }
         ensureConversationId(session);
-        long targetSeq = Math.max(session.getLocalSeq(), session.getServerMaxSeq());
+        // 已读水位仅推进到已连续同步并可见的水位，避免存在未拉取空洞时提前把漏消息标为已读
+        long targetSeq = session.getLocalSeq() > 0 ? session.getLocalSeq() : session.getServerMaxSeq();
         if (targetSeq <= 0) {
             return;
         }
@@ -522,7 +553,8 @@ public class ChatStore implements Observer {
         String convId = session.getConversationId();
         ScheduledFuture<?> task = ackScheduler.schedule(() -> {
             pendingReadReportMap.remove(sid);
-            long latestSeq = Math.max(session.getReadSeq(), Math.max(session.getLocalSeq(), session.getServerMaxSeq()));
+            long syncedTarget = session.getLocalSeq() > 0 ? session.getLocalSeq() : session.getServerMaxSeq();
+            long latestSeq = Math.max(session.getReadSeq(), syncedTarget);
             Long prevSent = lastReportedReadSeqMap.get(sid);
             if (latestSeq <= 0 || (prevSent != null && prevSent >= latestSeq)) {
                 return;
@@ -556,14 +588,15 @@ public class ChatStore implements Observer {
                     List<MessageItemModel> toAdd = deduplicateAgainstSession(session, cached);
                     if (!toAdd.isEmpty()) {
                         session.getMessages().addAll(toAdd);
-                        session.getMessages().sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
+                        session.getMessages().sort(MESSAGE_ORDER);
                     }
                     session.setPrevMsgId(session.getMessages().get(0).getId());
                     session.setOldestSeq(session.getMessages().get(0).getSeq());
                     for (MessageItemModel m : session.getMessages()) {
-                        session.advanceLocalSeq(m.getSeq());
+                        session.advanceLocalSeqContinuous(m.getSeq());
                         session.advanceLocalLastMsgTime(m.getTimestamp());
                     }
+                    session.reconcileContiguousLocalSeq();
                     session.setLocalMsgCount(Math.max(session.getLocalMsgCount(), session.getMessages().size()));
                     session.setHasMore(!session.isHistoryExhausted() || cached.size() >= PAGE_SIZE);
                     session.setMessageInit(true);
@@ -627,9 +660,11 @@ public class ChatStore implements Observer {
         }
         synchronized (session) {
             if (session.isSyncingDelta()) {
+                session.setGapSyncPending(true);
                 return;
             }
             session.setSyncingDelta(true);
+            session.setGapSyncPending(false);
         }
         try {
             ensureConversationId(session);
@@ -643,11 +678,12 @@ public class ChatStore implements Observer {
             boolean usedFetchFallback = false;
             long seqGap = targetMaxSeq - beforeLocalSeq;
 
-            // 路径 A：本地已有 seq 水位且缺口 <= BIG_GAP_THRESHOLD -> 增量拉取 syncMessages 追平
+            // 路径 A：本地已有连续同步水位且缺口 <= BIG_GAP_THRESHOLD -> 单一串行分页补拉 syncMessages
+            // 每页严格按服务端实际返回批次的最大 seq 推进游标，绝不混入乱序实时帧导致跳过中间页
             if (beforeLocalCount > 0 && beforeLocalSeq > 0 && seqGap > 0 && seqGap <= BIG_GAP_THRESHOLD && convId != null) {
                 try {
                     long cursor = beforeLocalSeq;
-                    for (int round = 0; round < 3; round++) {
+                    for (int round = 0; round < 5; round++) {
                         List<MessageInfo> batch = ApiService.syncMessages(convId, cursor, 100).join();
                         if (batch == null || batch.isEmpty()) {
                             break;
@@ -660,7 +696,10 @@ public class ChatStore implements Observer {
                                 batchMaxSeq = m.getSeq();
                             }
                         }
-                        if (batchMaxSeq <= cursor || batch.size() < 100 || batchMaxSeq >= targetMaxSeq) {
+                        // 按单页即时落库并推进连续游标，防止多页补拉中途失败时丢失已拉完页进度
+                        applyOfflineMessages(session, converted, false, cursor, beforeLocalTs, beforeLocalCount);
+                        long latestTarget = session.getServerMaxSeq();
+                        if (batchMaxSeq <= cursor || batch.size() < 100 || batchMaxSeq >= latestTarget) {
                             break;
                         }
                         cursor = batchMaxSeq;
@@ -674,7 +713,7 @@ public class ChatStore implements Observer {
             // 路径 B：大缺口（> BIG_GAP_THRESHOLD 直接截断拉最新一屏，上滑时自动按 seq 断层补齐）、本地为空或兜底
             if (fetched.isEmpty() && (beforeLocalCount == 0
                     || session.getServerLastMsgTime() > beforeLocalTs
-                    || targetMaxSeq > beforeLocalSeq)) {
+                    || session.getServerMaxSeq() > session.getLocalSeq())) {
                 ApiService.MessagePage page = ApiService.fetchMessages(session.getId(), null, null, PAGE_SIZE).join();
                 if (page != null && page.getList() != null && !page.getList().isEmpty()) {
                     fetched.addAll(convertMessageInfos(session, page.getList()));
@@ -691,17 +730,21 @@ public class ChatStore implements Observer {
                             session.setHistoryExhausted(false);
                         }
                     });
+                    applyOfflineMessages(session, fetched, true, beforeLocalSeq, beforeLocalTs, beforeLocalCount);
                 }
             }
-
-            if (fetched.isEmpty()) {
-                return;
-            }
-            applyOfflineMessages(session, fetched, usedFetchFallback, beforeLocalSeq, beforeLocalTs, beforeLocalCount);
         } catch (Exception e) {
             log.warn("Offline sync failed for session {}: {}", session.getId(), e.getMessage());
         } finally {
-            session.setSyncingDelta(false);
+            boolean rerun;
+            synchronized (session) {
+                session.setSyncingDelta(false);
+                rerun = session.isGapSyncPending() && session.needsOfflineSync();
+                session.setGapSyncPending(false);
+            }
+            if (rerun) {
+                requestGapSync(session);
+            }
         }
     }
 
@@ -720,10 +763,17 @@ public class ChatStore implements Observer {
         LocalDatabase.getInstance().upsertMessagesAsync(fetched, convId);
 
         Platform.runLater(() -> {
+            long pageMaxSeq = 0L;
             for (MessageItemModel m : fetched) {
-                session.advanceLocalSeq(m.getSeq());
+                if (m.getSeq() > pageMaxSeq) {
+                    pageMaxSeq = m.getSeq();
+                }
                 session.advanceLocalLastMsgTime(m.getTimestamp());
                 localHighWaterTs = Math.max(localHighWaterTs, m.getTimestamp());
+            }
+            if (pageMaxSeq > 0) {
+                session.advanceLocalSeq(pageMaxSeq);
+                session.reconcileContiguousLocalSeq();
             }
             session.setLocalMsgCount(Math.max(session.getLocalMsgCount(), fetched.size()));
 
@@ -741,7 +791,7 @@ public class ChatStore implements Observer {
                 List<MessageItemModel> toAdd = deduplicateAgainstSession(session, fetched);
                 if (!toAdd.isEmpty()) {
                     session.getMessages().addAll(toAdd);
-                    session.getMessages().sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
+                    session.getMessages().sort(MESSAGE_ORDER);
                     session.setPrevMsgId(session.getMessages().get(0).getId());
                     session.setOldestSeq(session.getMessages().get(0).getSeq());
                     session.setLocalMsgCount(Math.max(session.getLocalMsgCount(), session.getMessages().size()));
@@ -1534,6 +1584,45 @@ public class ChatStore implements Observer {
         sendPacketWithAck(packet, item, ackId);
     }
 
+    /**
+     * 手动重发发送失败的消息：严格复用原 ackId，确保即便服务端此前已落库（仅 ACK 丢失）也能命中 DB 幂等不产生重复消息
+     */
+    public void resendFailedMessage(MessageItemModel item) {
+        if (item == null || item.getStatus() != MessageStatus.FAILED) {
+            return;
+        }
+        Long ackId = item.getAckId();
+        if (ackId == null || ackId <= 0) {
+            ackId = item.getId() != null && item.getId() > 0 ? item.getId() : IdGen.genId();
+            item.setAckId(ackId);
+        }
+        ChatMessagePacket packet = failedOutboxMap.remove(ackId);
+        if (packet == null) {
+            SessionModel session = item.getSessionId() != null ? sessionById.get(item.getSessionId()) : null;
+            Long receiverId = item.getReceiverId() != null
+                    ? item.getReceiverId()
+                    : (session != null ? session.getReceiverUserId() : null);
+            if (receiverId == null || item.getType() == null) {
+                return;
+            }
+            boolean isGroup = item.getDeliveryMethod() == DeliveryMethod.GROUP
+                    || (session != null && session.getDeliveryMethod() == DeliveryMethod.GROUP);
+            packet = new ChatMessagePacket(
+                    item.getType(),
+                    item.getContent(),
+                    item.getMetadata(),
+                    currentUserId(),
+                    receiverId,
+                    ackId,
+                    isGroup
+            );
+        }
+        final Long finalAckId = ackId;
+        final ChatMessagePacket finalPacket = packet;
+        Platform.runLater(() -> item.setStatus(MessageStatus.SENT));
+        sendPacketWithAck(finalPacket, item, finalAckId);
+    }
+
     public void sendSignaling(SessionModel session, SignalingType signalingType, String content) {
         if (session == null || signalingType == null) {
             return;
@@ -1628,36 +1717,71 @@ public class ChatStore implements Observer {
 
     private void handleAck(MessageStateResponse ack) {
         Long ackId = ack.getAckId();
-        MessageItemModel item = pendingAckMap.remove(ackId);
-        ScheduledFuture<?> future = ackTimeoutMap.remove(ackId);
-        if (future != null) {
-            future.cancel(false);
-        }
-        if (item == null) {
+        if (ackId == null) {
             return;
         }
+        PendingAckEntry entry = pendingAckMap.remove(ackId);
+        if (entry != null) {
+            entry.cancelTimeout();
+        }
+        failedOutboxMap.remove(ackId);
+        if (entry == null) {
+            return;
+        }
+        MessageItemModel item = entry.item;
         Platform.runLater(() -> {
-            if (ack.getMsgId() != null && ack.getMsgId() > 0) {
-                item.setId(ack.getMsgId());
-            }
             SessionModel s = sessionById.get(item.getSessionId());
-            if (ack.getSeq() != null && ack.getSeq() > 0) {
-                item.setSeq(ack.getSeq());
-                if (s != null) {
-                    s.advanceLocalSeq(ack.getSeq());
-                    s.advanceReadSeq(ack.getSeq());
-                }
-            }
             if (ack.getState() == MessageState.DELIVERED) {
+                if (ack.getMsgId() != null && ack.getMsgId() > 0) {
+                    item.setId(ack.getMsgId());
+                }
+                long ackSeq = ack.getSeq() != null ? ack.getSeq() : 0L;
+                if (ackSeq > 0) {
+                    item.setSeq(ackSeq);
+                }
                 item.setStatus(MessageStatus.DELIVERED);
                 LocalDatabase.getInstance().upsertMessageAsync(item, s != null ? s.getConversationId() : null);
-                if (s != null) {
+
+                if (s != null && ackSeq > 0) {
+                    // 三游标独立推进：
+                    // - 始终更新 maxKnownSeq (serverMaxSeq)
+                    // - 仅连续（如 localSeq=100 收到 101）时推进 syncedSeq (localSeq) 与 readSeq
+                    // - 若出现跳号（如 localSeq=100 先收到 102 ACK），保持 localSeq=100 不动并立刻补拉缺失区间 (100, 102]
+                    boolean contiguous = s.advanceLocalSeqContinuous(ackSeq);
+                    if (contiguous) {
+                        s.reconcileContiguousLocalSeq();
+                        s.advanceReadSeq(s.getLocalSeq());
+                    } else {
+                        log.info("Seq gap detected on ACK: session={}, syncedSeq={}, ackSeq={}, requesting gap sync",
+                                s.getId(), s.getLocalSeq(), ackSeq);
+                        requestGapSync(s);
+                    }
                     LocalDatabase.getInstance().upsertSessionAsync(s);
                 }
             } else {
+                // 服务端显式返回 FAILED（非网络超时）：不再自动重试，保留原包供用户点击红感叹号手动重发
+                recordFailedOutbox(ackId, entry.packet);
                 item.setStatus(MessageStatus.FAILED);
             }
         });
+    }
+
+    /**
+     * 统一分页补洞入口（与实时推送路径完全解耦）：
+     * 按会话 syncingDelta 互斥 + gapSyncPending 合并，避免多条跳号实时推送并发触发重复 HTTP 拉取。
+     */
+    private void requestGapSync(SessionModel session) {
+        if (session == null || session.getId() == null) {
+            return;
+        }
+        synchronized (session) {
+            if (session.isSyncingDelta()) {
+                session.setGapSyncPending(true);
+                return;
+            }
+        }
+        Thread.ofVirtual().name("oxygen-gap-sync-" + session.getId())
+                .start(() -> syncSessionOfflineBlocking(session));
     }
 
     private void handleIncomingChat(ChatMessagePacket packet) {
@@ -1672,13 +1796,15 @@ public class ChatStore implements Observer {
                 return;
             }
             long incomingSeq = packet.getSeq();
-            long localSeq = session.getLocalSeq();
-            if (incomingSeq > 0 && localSeq > 0 && incomingSeq <= localSeq) {
-                return; // 幂等去重
+            long msgId = packet.getMsgId() > 0 ? packet.getMsgId() : IdGen.genId();
+
+            // 仅按真实 msgId / 已存在精确 seq 去重（绝不以 incomingSeq <= localSeq 一刀切丢弃迟到的空洞消息）
+            if (hasMessageInSession(session, msgId, incomingSeq)) {
+                return;
             }
 
             MessageItemModel item = new MessageItemModel();
-            item.setId(packet.getMsgId() > 0 ? packet.getMsgId() : IdGen.genId());
+            item.setId(msgId);
             item.setSeq(incomingSeq);
             item.setSessionId(session.getId());
             item.setSenderId(packet.getSender());
@@ -1692,24 +1818,27 @@ public class ChatStore implements Observer {
             item.setStatus(MessageStatus.DELIVERED);
             fillSenderMeta(item, session, packet.getSender(), isSelf, isGroup);
 
-            // 检测 seq 空洞则先补拉漏消息
-            if (incomingSeq > 0 && localSeq > 0 && incomingSeq > localSeq + 1 && session.getConversationId() != null) {
-                ApiService.syncMessages(session.getConversationId(), localSeq, 100).whenComplete((missed, err) -> {
-                    if (err == null && missed != null && !missed.isEmpty()) {
-                        List<MessageItemModel> models = convertMessageInfos(session, missed);
-                        boolean containsCurrent = models.stream().anyMatch(m -> m.getSeq() == incomingSeq);
-                        if (!containsCurrent) {
-                            models.add(item);
-                        }
-                        Platform.runLater(() -> mergeSynced(session, models));
-                    } else {
-                        appendAndPromote(session, item);
-                    }
-                });
-            } else {
-                appendAndPromote(session, item);
-            }
+            // 实时路径只做轻量入库/上屏与水位检测；若存在空洞，由 appendAndPromote 统一投递给串行分页补拉器，绝不混杂 HTTP 拉取
+            appendAndPromote(session, item);
         });
+    }
+
+    private boolean hasMessageInSession(SessionModel session, long msgId, long seq) {
+        if (session == null) {
+            return false;
+        }
+        for (MessageItemModel m : session.getMessages()) {
+            if (m == null) {
+                continue;
+            }
+            if (msgId > 0 && m.getId() != null && m.getId() == msgId) {
+                return true;
+            }
+            if (seq > 0 && m.getSeq() == seq) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void handleIncomingSignaling(SignalingPacket packet) {
@@ -1777,6 +1906,8 @@ public class ChatStore implements Observer {
     }
 
     private void syncAllOnReconnect() {
+        // 重连并鉴权通过后，立即按发送顺序补发断链期间挂起的待确认消息（复用原 ackId）
+        flushPendingAcksOnReconnect();
         ApiService.fetchUserSessions(null, null, SESSION_PAGE_SIZE).thenAccept(serverList -> {
             if (serverList == null) {
                 return;
@@ -1788,16 +1919,17 @@ public class ChatStore implements Observer {
         });
     }
 
-    private void mergeSynced(SessionModel session, List<MessageItemModel> incoming) {
-        List<MessageItemModel> toAdd = deduplicateAgainstSession(session, incoming);
-        for (MessageItemModel m : incoming) {
-            if (m != null) {
-                session.advanceLocalSeq(m.getSeq());
-            }
+    private void flushPendingAcksOnReconnect() {
+        if (pendingAckMap.isEmpty()) {
+            return;
         }
-        toAdd.sort(Comparator.comparingLong(MessageItemModel::getTimestamp));
-        for (MessageItemModel m : toAdd) {
-            appendAndPromote(session, m);
+        List<PendingAckEntry> pendingList = new ArrayList<>(pendingAckMap.values());
+        pendingList.sort(Comparator.comparingLong(e -> e.createdAt));
+        log.info("Flushing {} pending ACK message(s) after reconnect", pendingList.size());
+        for (PendingAckEntry entry : pendingList) {
+            if (pendingAckMap.get(entry.ackId) == entry) {
+                dispatchPendingAttempt(entry, entry.attempt, true);
+            }
         }
     }
 
@@ -1809,6 +1941,7 @@ public class ChatStore implements Observer {
                     List<MessageItemModel> dedup = deduplicateAgainstSession(session, List.of(item));
                     if (!dedup.isEmpty()) {
                         session.getMessages().addAll(dedup);
+                        session.getMessages().sort(MESSAGE_ORDER);
                     }
                     BiConsumer<SessionModel, MessageItemModel> listener = this.onMessageAppended;
                     if (listener != null) {
@@ -1816,25 +1949,52 @@ public class ChatStore implements Observer {
                     }
                 });
             } else if (!session.isDetachedHistory() && (session.isMessageInit() || selectedSession.get() == session)) {
-                session.getMessages().add(item);
+                List<MessageItemModel> dedup = deduplicateAgainstSession(session, List.of(item));
+                if (!dedup.isEmpty()) {
+                    boolean outOfOrder = !session.getMessages().isEmpty()
+                            && item.getSeq() > 0
+                            && session.getMessages().get(session.getMessages().size() - 1).getSeq() > item.getSeq();
+                    session.getMessages().addAll(dedup);
+                    if (outOfOrder) {
+                        session.getMessages().sort(MESSAGE_ORDER);
+                    }
+                }
             }
-            session.advanceLocalSeq(item.getSeq());
+            boolean contiguous = session.advanceLocalSeqContinuous(item.getSeq());
+            if (contiguous) {
+                session.reconcileContiguousLocalSeq();
+            } else {
+                // 实时消息出现跳号（如 synced=100 收到 102 或 260）：保持 syncedSeq 不变并投递给单一串行分页同步器
+                requestGapSync(session);
+            }
             session.advanceLocalLastMsgTime(item.getTimestamp());
-            session.setLocalMsgCount(session.getLocalMsgCount() + 1);
+            session.setLocalMsgCount(Math.max(session.getLocalMsgCount() + 1, session.getMessages().size()));
             localHighWaterTs = Math.max(localHighWaterTs, item.getTimestamp());
-            session.setLastMsgType(item.getType());
-            session.setLastMsgContent(item.getContent());
-            session.setLastUserName(item.getName());
-            session.setLastMsgTime(item.getTimestamp());
-            session.refreshPreview();
+            if (item.getTimestamp() >= session.getLastMsgTime()) {
+                session.setLastMsgType(item.getType());
+                session.setLastMsgContent(item.getContent());
+                session.setLastUserName(item.getName());
+                session.setLastMsgTime(item.getTimestamp());
+                session.refreshPreview();
+            }
 
             if (item.isSelf()) {
-                session.advanceReadSeq(item.getSeq());
+                if (!session.hasSeqGap()) {
+                    session.advanceReadSeq(session.getLocalSeq());
+                }
             } else if (selectedSession.get() == session) {
                 session.setUnreadCount(0);
                 scheduleReadReport(session);
             } else {
-                session.setUnreadCount(session.getUnreadCount() + 1);
+                long highSeq = Math.max(session.getLocalSeq(), session.getServerMaxSeq());
+                if (highSeq > 0) {
+                    int exactUnread = highSeq > session.getReadSeq()
+                            ? (int) Math.min(Integer.MAX_VALUE, highSeq - session.getReadSeq())
+                            : 0;
+                    session.setUnreadCount(exactUnread);
+                } else {
+                    session.setUnreadCount(session.getUnreadCount() + 1);
+                }
                 recalcTotalUnread();
             }
 
@@ -1866,21 +2026,117 @@ public class ChatStore implements Observer {
     }
 
     private void sendPacketWithAck(ChatMessagePacket packet, MessageItemModel item, Long ackId) {
-        pendingAckMap.put(ackId, item);
-        ScheduledFuture<?> timeout = ackScheduler.schedule(() -> {
-            MessageItemModel pending = pendingAckMap.remove(ackId);
-            ackTimeoutMap.remove(ackId);
-            if (pending != null) {
-                Platform.runLater(() -> pending.setStatus(MessageStatus.FAILED));
-            }
-        }, 12, TimeUnit.SECONDS);
-        ackTimeoutMap.put(ackId, timeout);
+        failedOutboxMap.remove(ackId);
+        PendingAckEntry entry = new PendingAckEntry(ackId, packet, item);
+        PendingAckEntry prev = pendingAckMap.put(ackId, entry);
+        if (prev != null) {
+            prev.cancelTimeout();
+        }
+        dispatchPendingAttempt(entry, 0, false);
+    }
 
-        if (!writePacket(packet)) {
-            timeout.cancel(false);
-            pendingAckMap.remove(ackId);
-            ackTimeoutMap.remove(ackId);
-            Platform.runLater(() -> item.setStatus(MessageStatus.FAILED));
+    private void dispatchPendingAttempt(PendingAckEntry entry, int attemptIndex, boolean triggeredByReconnect) {
+        synchronized (entry) {
+            if (pendingAckMap.get(entry.ackId) != entry) {
+                return;
+            }
+            entry.cancelTimeoutLocked();
+            entry.attempt = attemptIndex;
+            int gen = ++entry.generation;
+            long delayMs = ACK_RETRY_DELAYS_MS[Math.min(attemptIndex, ACK_RETRY_DELAYS_MS.length - 1)];
+
+            boolean written = writePacket(entry.packet);
+            if (!written) {
+                // 通道暂不可用（如闪断重连中）：不立刻标失败，唤醒立即重连并保留在待确认队列等待重连补发或下轮重试
+                triggerClientReconnectNow();
+                log.debug("Channel inactive on send attempt #{} for ackId={}, waiting for reconnect/retry ({}ms)",
+                        attemptIndex + 1, entry.ackId, delayMs);
+            } else if (attemptIndex > 0 || triggeredByReconnect) {
+                log.info("Retransmitted message ackId={} (attempt #{}, reconnectFlush={})",
+                        entry.ackId, attemptIndex + 1, triggeredByReconnect);
+            }
+
+            entry.timeoutTask = ackScheduler.schedule(
+                    () -> onAckAttemptTimeout(entry.ackId, gen),
+                    delayMs,
+                    TimeUnit.MILLISECONDS
+            );
+        }
+    }
+
+    private void onAckAttemptTimeout(Long ackId, int expectedGeneration) {
+        PendingAckEntry entry = pendingAckMap.get(ackId);
+        if (entry == null) {
+            return;
+        }
+        int nextAttempt = -1;
+        boolean exhausted = false;
+        synchronized (entry) {
+            if (pendingAckMap.get(ackId) != entry || entry.generation != expectedGeneration) {
+                return;
+            }
+            if (entry.attempt + 1 < ACK_RETRY_DELAYS_MS.length) {
+                nextAttempt = entry.attempt + 1;
+            } else {
+                exhausted = true;
+                pendingAckMap.remove(ackId, entry);
+                entry.cancelTimeoutLocked();
+            }
+        }
+        if (nextAttempt >= 0) {
+            dispatchPendingAttempt(entry, nextAttempt, false);
+        } else if (exhausted) {
+            log.warn("Message ACK timed out after {} attempts: ackId={}", ACK_RETRY_DELAYS_MS.length, ackId);
+            recordFailedOutbox(ackId, entry.packet);
+            Platform.runLater(() -> entry.item.setStatus(MessageStatus.FAILED));
+        }
+    }
+
+    private void recordFailedOutbox(Long ackId, ChatMessagePacket packet) {
+        if (ackId == null || packet == null) {
+            return;
+        }
+        if (failedOutboxMap.size() >= MAX_FAILED_OUTBOX_SIZE) {
+            var it = failedOutboxMap.keySet().iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            }
+        }
+        failedOutboxMap.put(ackId, packet);
+    }
+
+    private void triggerClientReconnectNow() {
+        ClientContext ctx = ClientContextHolder.clientContext();
+        if (ctx != null && ctx.client() != null) {
+            ctx.client().reconnectNow();
+        }
+    }
+
+    private static final class PendingAckEntry {
+        final Long ackId;
+        final ChatMessagePacket packet;
+        final MessageItemModel item;
+        final long createdAt = System.currentTimeMillis();
+        int attempt = 0;
+        int generation = 0;
+        ScheduledFuture<?> timeoutTask;
+
+        PendingAckEntry(Long ackId, ChatMessagePacket packet, MessageItemModel item) {
+            this.ackId = ackId;
+            this.packet = packet;
+            this.item = item;
+        }
+
+        synchronized void cancelTimeout() {
+            cancelTimeoutLocked();
+        }
+
+        void cancelTimeoutLocked() {
+            if (timeoutTask != null && !timeoutTask.isDone()) {
+                timeoutTask.cancel(false);
+            }
+            timeoutTask = null;
         }
     }
 
@@ -2102,16 +2358,16 @@ public class ChatStore implements Observer {
             cmdHandler = null;
         }
         LocalDatabase.getInstance().close();
-        for (ScheduledFuture<?> f : ackTimeoutMap.values()) {
-            f.cancel(false);
+        for (PendingAckEntry entry : pendingAckMap.values()) {
+            entry.cancelTimeout();
         }
-        ackTimeoutMap.clear();
+        pendingAckMap.clear();
+        failedOutboxMap.clear();
         for (ScheduledFuture<?> f : pendingReadReportMap.values()) {
             f.cancel(false);
         }
         pendingReadReportMap.clear();
         lastReportedReadSeqMap.clear();
-        pendingAckMap.clear();
         sessionById.clear();
         sessionByReceiver.clear();
         friendById.clear();

@@ -5,6 +5,7 @@ import jakarta.annotation.Resource;
 import org.imtp.api.utils.PayloadInfo;
 import org.imtp.common.packet.body.*;
 import org.imtp.common.packet.common.MessageDTO;
+import org.imtp.common.packet.common.MessageSaveResult;
 import org.imtp.common.response.Result;
 import org.imtp.common.response.ResultGenerator;
 import org.imtp.api.domain.entity.User;
@@ -76,9 +77,9 @@ public class InternalController {
     }
 
     @PostMapping("/message")
-    public Result<?> message(@RequestBody MessageDTO messageDTO){
-        Long messageId = userSocialService.saveMessage(messageDTO);
-        return ResultGenerator.ok(messageId);
+    public Result<MessageSaveResult> message(@RequestBody MessageDTO messageDTO){
+        MessageSaveResult saveResult = userSocialService.saveMessage(messageDTO);
+        return ResultGenerator.ok(saveResult);
     }
 
     @GetMapping("/conversation/maxSeq")
