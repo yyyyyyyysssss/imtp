@@ -1,6 +1,8 @@
 # IMTP 全平台客户端 Core（KMP）架构设计方案
 
-> 2026-12-16 · 架构基线文档 · 基于当前最新代码现状编写（已合入：先事务落库再写 Redis 去重与回 ACK、DB `uk_sender_client_msg` 永久幂等、客户端三游标独立维护与实时/分页补拉分离、指数退避重连、分级 ACK 自动重试与重连补发、单路渐进式媒体缓存、Web 端 HttpOnly Cookie 认证改造及离线消息/2FA/多租户/RBAC 清理）。
+> 2026-12-18 · 架构基线文档 · 基于当前最新代码现状编写（已合入：先事务落库再写 Redis 去重与回 ACK、DB `uk_sender_client_msg` 永久幂等、客户端三游标独立维护与实时/分页补拉分离、指数退避重连、分级 ACK 自动重试与重连补发、单路渐进式媒体缓存、Web 端 HttpOnly Cookie 认证改造及离线消息/2FA/多租户/RBAC 清理）。
+>
+> **关键决策补充（2026-12-18）**：① 移动端废弃 React Native，Android/iOS 直接原生 UI 消费 `core/`；② 显式允许会话序列 `seq` 存在永久空洞（仅保证严格单调递增，不做连续性假设）；③ 当前阶段**仅开发并验收独立的 `core/` 工程，现有服务端及各端代码暂不动**，待 `core/` 全部完成后再规划下一步接入。
 
 ---
 
@@ -13,16 +15,18 @@
 - **`core/protocol`（`org.imtp:protocol`）**：纯 Kotlin，零网络/数据库/框架重依赖；全栈协议定义（Header、Packet、二进制编解码、CRC-16-CCITT、枚举、DTO、WS 帧映射）。
 - **`core/engine`（`org.imtp:engine`）**：依赖 `protocol`；收编所有非 UI 客户端能力——认证与 Token 刷新、服务发现/负载均衡、TCP/WS 传输、心跳与指数退避重连、消息 Outbox/分级 ACK 重试、三游标增量同步与实时/分页分离、SQLite 本地存储与全文检索、图片/视频渐进式本地缓存与 LRU 治理、附件分片上传与断点恢复、通讯录资料缓存与拼音索引、通话状态机与信令协调、用户偏好设置持久化。
 
-| 平台 | 接入形式 | 宿主仅需负责（UI + 极薄桥接） |
+| 平台 | 接入形式（后续接入目标） | 宿主仅需负责（原生 UI + 极薄桥接） |
 |---|---|---|
 | **Desktop** | JavaFX 21 → Java Facade → `engine` JVM `.jar` | JavaFX 窗口/CSS/托盘、`Platform::runLater`、`sqlite-jdbc` 驱动、文件系统 `Path`、本地媒体播放壳（如给 JavaFX `MediaPlayer` 挂极薄 `127.0.0.1` HTTP 壳消费 `engine` 渐进缓存流）、`webrtc-java` 音视频采集渲染与铃声 |
-| **Android** | Kotlin/Compose 或 RN → `engine` `.aar` | 页面 UI、`MainLooper`、`AndroidSqliteDriver`（系统原生 SQLite）、`content://` 文件打开与网络/前后台事件通知、ExoPlayer 播放、Android `libwebrtc`、推送通知、Keystore 凭据安全存放 |
-| **iOS** | Swift/SwiftUI 或 RN → `engine` `.xcframework` | 页面 UI、`DispatchQueue.main`、`NativeSqliteDriver`（系统原生 SQLite）、沙箱文件与生命周期事件、AVPlayer 播放、`WebRTC.framework`、APNs、Keychain 凭据安全存放 |
-| **Web** | React → `web-ui` 现有轻量 JS（第一阶段不强塞 KMP） | 沿用浏览器 WebSocket + **HttpOnly Cookie**（无 `Authorization` 头、WS 握手自动带 Cookie）+ IndexedDB/Blob；共用同一份协议测试向量、状态机与同步语义。若后续需要四端代码级统一，可将 `engine` 纯状态层编为 Kotlin/JS |
+| **Android** | **纯原生** Kotlin / Jetpack Compose → `engine` `.aar` | 原生页面 UI、`MainLooper`、`AndroidSqliteDriver`（系统原生 SQLite）、`content://` 文件打开与网络/前后台事件通知、ExoPlayer 播放、Android `libwebrtc`、推送通知、Keystore 凭据安全存放 |
+| **iOS** | **纯原生** Swift / SwiftUI → `engine` `.xcframework` | 原生页面 UI、`DispatchQueue.main`、`NativeSqliteDriver`（系统原生 SQLite）、沙箱文件与生命周期事件、AVPlayer 播放、`WebRTC.framework`、APNs、Keychain 凭据安全存放 |
+| **Web** | React → `web-ui` 现有轻量 JS（暂不引入 KMP） | 沿用浏览器 WebSocket + **HttpOnly Cookie**（无 `Authorization` 头、WS 握手自动带 Cookie）+ IndexedDB/Blob；共用同一份协议测试向量、状态机与同步语义 |
 
-> **与现有 Java 服务端的过渡关系**：首版保持现有 Maven 工程（`common`、`server`、`api`）稳定运行；通过同一组 **Golden Hex 二进制 + JSON 测试向量** 保证 `core/protocol` 与 Java `common` 字节级 100% 一致。稳定后可由 `server`/`api` 消费 `core/protocol` 产出的 JVM `.jar`，`common` 瘦身为服务端工具包（仅留 `Result`、ZK、雪花算法与 Netty 薄分帧壳）。
+> **移动端废弃 React Native**：通信、同步、本地存储、媒体缓存、附件传输与通话状态机均已收编到 KMP `core/`，移动端不再引入 React Native 及 JS Bridge 序列化层，Android 与 iOS 直接使用原生 UI（Jetpack Compose / SwiftUI）消费 `engine`，无桥接开销且原生体验最优。
+>
+> **当前边界（Core 优先，其他端暂不动）**：本阶段仅新建并打磨独立的 `core/` 工程，**`common`、`server`、`api`、`desktop`、`web-ui` 均保持现状不改动，也暂不新建移动端工程**；通过同一组 **Golden Hex 二进制 + JSON 测试向量** 以及直连现有本地 `server`/`api` 的端到端集成测试完成 `core/` 独立验收，待 `core/` 完成后再决策各端接入与服务端演进。
 
-### 1.2 现有非 UI 代码向 `core/` 归口映射
+### 1.2 现有非 UI 代码向 `core/` 归口映射（本阶段仅作对标参考，暂不改动原模块）
 
 | 现有代码位置 | 归口到 `core/` 后的目标位置 | 备注 |
 |---|---|---|
@@ -78,9 +82,10 @@ core/
 - **一账号一实例**：一个登录账号对应一个 `ImtpClient` 实例；以 `accountEpoch` 彻底隔离切换账号后的迟到回调，以 `connectionEpoch` 丢弃旧连接的失效事件。
 - **单写与无阻塞**：SQLite 严格单写协程串行化；所有网络请求、哈希计算、文件分片读取、媒体下载均在事务外执行。
 - **持久化为唯一真相**：会话、消息、草稿、未读、上传任务、资料缓存均以 SQLite 为准；瞬时事件流仅传递连接态变化、通话信令、登录失效通知与错误提示。
-- **多端桥接约定**：
-  - **JavaFX（JVM）**：提供 `JavaImtpClient` 包装，暴露 `CompletableFuture` 与可取消 `Subscription`，所有回调自动通过注入的 `MainThreadDispatcher`（`Platform::runLater`）切回 UI 线程。
-  - **RN / Swift / Kotlin**：原生 Kotlin/Swift 直接消费 `StateFlow`/`SharedFlow`；RN 侧使用 Promise + 带版本号事件快照，**所有 64 位 ID / `seq` / `ackId` 跨越 JS 桥时统一序列化为十进制字符串**，防止 IEEE-754 精度丢失；文件只传路径或句柄引用，禁止跨桥传 Base64。
+- **多端原生桥接约定（无 RN / JS 桥接层）**：
+  - **Desktop（JavaFX / JVM）**：提供 `JavaImtpClient` 包装，暴露 `CompletableFuture` 与可取消 `Subscription`，所有回调自动通过注入的 `MainThreadDispatcher`（`Platform::runLater`）切回 UI 线程。
+  - **Android（Kotlin / Jetpack Compose）**：直接依赖 `.aar`，原生消费 `StateFlow`/`SharedFlow` 与 `suspend` 函数，64 位 `Long` 零转换开销，文件直接传 `FileSource`（由宿主封装 `content://` 或本地路径）。
+  - **iOS（Swift / SwiftUI）**：直接依赖 `.xcframework`，通过薄 Swift 友好封装（或 SKIE）原生消费状态流与异步方法，直接映射 `Int64`，文件直接传沙箱路径/句柄。
 
 ### 2.3 对外统一门面（`ImtpClient`）
 
@@ -219,7 +224,7 @@ stateDiagram-v2
 ### 5.1 服务端已落地的强一致契约（引擎赖以安全重试的基础）
 1. **完整事务先落库**：`api` 侧 `UserSocialServiceImpl.saveMessage` 在单一 `@Transactional(rollbackFor = Exception.class)` 事务内原子写入 `im_msg`（带 `client_msg_id`）、`im_conversation_seq`、`im_session`（`INSERT IGNORE` 避开事务内异常冲突）与 `im_user_msg_box`。
 2. **数据库级永久幂等**：`im_msg` 具备联合唯一索引 `uk_sender_client_msg(sender_user_id, client_msg_id)` 与 `uk_conv_seq(conversation_id, seq)`。重复提交命中冲突时反查原记录 `(id, seq)` 并标记 `duplicate=true` 返回。
-3. **提交成功后才写 Redis 去重 + 回 ACK + 转发**：`server` 侧 Lua 仅读取已提交去重键并分配 `seq`（**绝不提前写去重键**）；待 `saveMessage` 事务提交成功后才写入 **24 小时** Redis 去重缓存（`cacheDedup`），再回 `DELIVERED` ACK 并转发；落库失败直接回 `FAILED`，不写去重键、不转发，彻底消除“ACK 后丢消息”、“未提交前并发重发返回假 ACK”与“幽灵推送”。
+3. **提交成功后才写 Redis 去重 + 回 ACK + 转发**：`server` 侧 Lua 仅读取已提交去重键并分配 `seq`（**绝不提前写去重键**）；待 `saveMessage` 事务提交成功后才写入 **24 小时** Redis 去重缓存（`cacheDedup`），再回 `DELIVERED` ACK 并转发；落库失败直接回 `FAILED`，不写去重键、不转发，彻底消除“ACK 后丢消息”、“未提交前并发重发返回假 ACK”与“幽灵推送”。落库失败所消耗掉的 `seq` 自然形成永久空洞，由第 6 节容洞同步机制透明吸收。
 
 ### 5.2 客户端三标识与状态流转
 - **`localId`**：本地主键，UI 绑定稳定不变。
@@ -245,33 +250,41 @@ stateDiagram-v2
 
 ---
 
-## 6. 三游标同步引擎与实时/分页补拉分离（`engine/sync`）
+## 6. 容洞三游标同步引擎与实时/分页补拉分离（`engine/sync`）
 
-> 彻底废除单游标模型（单游标在 `synced=100` 先收到 `102` ACK 时会误推至 `102`，导致晚到的 `101` 被 `incomingSeq <= localSeq` 误杀并永久丢失）。
+> 彻底废除单游标与“整数连续无空洞”假设：单游标在 `synced=100` 先收到 `102` 时会误推水位导致漏消息；而强假设 `seq` 密铺连续会在遇到事务回滚、消息删除/撤回等永久空号时导致补拉死循环、未读数虚高或历史分页误判。
 
-### 6.1 三游标独立维护
+### 6.1 序列号不变量：严格单调递增、允许永久空洞
+- **允许会话序列空洞**：同一会话内的 `seq` 仅保证**严格单调递增且唯一（`seq_new > seq_old`）**，**不要求连续无空洞**（Redis 先分号后 DB 事务回滚、消息删除/撤回、审核拦截或后续分布式发号均会自然产生永久空洞，如 `100 → 102 → 108`）。服务端无需为追求连续而引入全局串行锁或 DB 行锁发号。
+- **客户端核心约束（禁止连续性假设）**：
+  1. **严禁对 `seq` 做减法估算条数或未读数**：未读数必须按本地实际可见的非本人消息记录统计（`COUNT(*) WHERE seq > read_seq AND is_self = 0`），绝不计算 `maxKnownSeq - readSeq`；
+  2. **严禁凭 `seq` 差值直接判定大缺口**：`maxKnownSeq - syncedSeq > 200` 可能是稀疏空洞而非真有 200 条消息，大缺口截断以实际分页次数/真实消息条数为准；
+  3. **严禁凭 `minSeq == 1` 判断历史是否到底**：`seq = 1` 本身可能是空洞或已删除消息，`history_exhausted` 一律以服务端 `/messages` 返回条数 `< limit` 为准；
+  4. **空洞不阻塞展示**：实时收到跳号消息立即按 `seq` 升序入库上屏，无需等待前置空洞确认即可渲染。
 
-| 游标 | 持久化列 | 语义 | 严格推进规则 |
+### 6.2 三游标独立维护
+
+| 游标 | 持久化列 | 语义 | 严格推进规则（容忍永久空洞） |
 |---|---|---|---|
-| **`syncedSeq`** | `sessions.synced_seq`（兼容旧列 `local_seq`） | 连续已同步水位，确保 `1 .. syncedSeq` 已扫描覆盖 | **仅在两种情况推进**：① 实时帧/ACK **严格连续**（仅允许 `seq == syncedSeq + 1`——新会话首条 `seq=1` 天然满足 `1 == 0 + 1`；老会话新设备 `syncedSeq=0` 收到实时 `seq=501` 必须保持 `syncedSeq=0`，严禁跳过首屏历史同步）；② 单一串行分页同步器拉回服务端权威顺序页后，按**该页实际最大 `seq`**推进（自然跳过服务端永久不存在的空号，避免死循环） |
-| **`maxKnownSeq`** | `sessions.max_known_seq` | 任何渠道（会话列表摘要、实时推送、自己 ACK、本地消息表）观察到的最大 `seq` | 始终取 `max`；只要 `maxKnownSeq > syncedSeq` 即存在未同步区间或空洞，必须触发补拉 |
-| **`readSeq`** | `sessions.read_seq` | 用户已读水位（多端同步 `SESSION_READ` 取最大值） | 仅在用户查看且**不超过已连续同步可见水位 `syncedSeq`** 时推进并防抖上报（`300ms` 合并）；存在未补齐空洞时绝不越级把漏消息标为已读 |
+| **`syncedSeq`** | `sessions.synced_seq`（兼容旧列 `local_seq`） | **已扫描确认的最大序列水位**，表示 `(0, syncedSeq]` 区间已向服务端核对覆盖（区间内允许存在永久空洞，不要求每个整数都有本地记录） | **仅在两种情况推进**：① 实时帧/ACK 恰好无间隙（`seq == syncedSeq + 1`——新会话首条 `seq=1` 天然满足；老会话新设备 `syncedSeq=0` 收到实时 `seq=501` 保持 `syncedSeq=0`，不跳过首屏历史同步），直接推进且零 HTTP 开销；② 单一串行分页同步器拉回服务端权威顺序页后，按该页实际最大 `seq` 推进；当服务端返回不足一页（`hasMore == false`）时，说明区间内缺失编号为**永久空洞**，直接推进至 `max(pageMaxSeq, requestTargetSeqSnapshot)`（发请求前快照的 `maxKnownSeq`，避免吞掉请求在途并发到达的更高新消息），**一步跨过空洞、绝不反复空拉** |
+| **`maxKnownSeq`** | `sessions.max_known_seq` | 任何渠道（会话列表摘要、实时推送、自己 ACK、本地消息表）观察到的最大 `seq` | 始终取 `max`；当 `maxKnownSeq > syncedSeq` 时说明存在未核对区间（可能是漏消息，也可能是永久空洞），触发一次单飞求证；求证完毕 `syncedSeq` 追平即止 |
+| **`readSeq`** | `sessions.read_seq` | 用户已读水位（多端同步 `SESSION_READ` 取最大值） | 仅在用户查看且**不超过已核对水位 `syncedSeq`** 时推进并防抖上报（`300ms` 合并）；区间内允许存在空洞，只需确保未核对的疑似漏消息不被越级标为已读 |
 
-### 6.2 实时消息路径与分页补拉路径彻底分离
-1. **实时路径（轻量、零 HTTP 阻塞）**：
+### 6.3 实时消息路径与分页补拉路径彻底分离
+1. **实时路径（轻量、零 HTTP 阻塞、空洞不卡 UI）**：
    - 收到 `ChatMessagePacket` 或 `DELIVERED` ACK：
      - **严禁再用 `incomingSeq <= syncedSeq` 一刀切丢弃**，必须按 **`msgId` 与 `(conversationId, seq)` 精确去重**；
-     - 立即落库并按 `(seq, timestamp, id)` 权威序插入时间线展示；
+     - 立即落库并按 `(seq, timestamp, id)` 权威序插入时间线展示（即使前面存在空洞也立即渲染）；
      - 更新 `maxKnownSeq = max(maxKnownSeq, seq)`；
-     - 若严格连续则推进 `syncedSeq` 并沿已有记录执行 `reconcileContiguousSyncedSeq()`（例如先到 `102`、后到 `101` 时自动连贯推进到 `102`）；
-     - 若出现跳号（如 `syncedSeq=100` 收到 `102` 或 `260`）：**保持 `syncedSeq` 不动**，仅调用 `requestGapSync(cid)` 投递一次信号。
-2. **单一串行分页补拉器（互斥 + 信号合并）**：
-   - 每个会话严格同一时刻最多运行 **1 个**增量同步协程（`syncingDelta` 互斥）；同步期间到达的任意多次跳号推送只置位 `gapSyncPending = true`，本轮结束后若仍有缺口再合并续跑一次，彻底杜绝并发重复 HTTP 拉取。
-   - **按页顺序推进（防大空洞跳页）**：通过 `/sync`（或启动/重连批量 `/sync/batch`）按 `cursor = syncedSeq, limit = 100` 循环分页拉取；每拉完一页立即在单事务内入库并**只按该页服务端返回的最大 `seq` 推进 `syncedSeq`**（绝不把内存中乱序先到的 `260` 混进 `101..200` 这一页的最大值里，防止跳过 `201..259`）。
-   - **大缺口截断与冷热历史衔接**：缺口 `> 200` 或新设备首装时，直接拉取最新一屏（`/messages`）秒开展示，历史向上翻页优先读本地 SQLite，本地不足且 `history_exhausted == 0` 再按 `beforeSeq` 向服务端拉取回填；跳转定位统一走 `/around`。
-   - **晚提交回扫与未读数口径**：
-     - 因 Redis 分号早于 DB 事务提交，极端并发下可能出现 `101` 比 `102` 晚几毫秒提交；打开会话、重连或回前台时可对最近一页做一次轻量回扫（独立页游标，只增不减持久 `syncedSeq`，按 `msgId` 合并）。
-     - 后续建议服务端将未读计数从 `maxSeq - readSeq` 升级为按可见非本人未读记录聚合，避免空号导致未读数虚高。
+     - 若无间隙（`seq == syncedSeq + 1`），立即推进 `syncedSeq` 并沿已有记录执行 `reconcileContiguousSyncedSeq()`（例如乱序先到 `102`、几毫秒后到 `101` 时本地自动连贯推进到 `102`，并取消尚未发出的补拉请求）；
+     - 若出现跳号（`seq > syncedSeq + 1`，可能是瞬时乱序/丢包，也可能是服务端永久空洞）：**保持 `syncedSeq` 不动**，经短防抖窗口（如 `150ms ~ 300ms`，吸收毫秒级并发乱序）后调用 `requestGapSync(cid)` 投递一次核对信号。
+2. **单一串行分页补拉器（互斥 + 信号合并 + 自然跨洞）**：
+   - 每个会话严格同一时刻最多运行 **1 个**增量同步协程（`syncingDelta` 互斥）；同步期间到达的任意多次跳号推送只置位 `gapSyncPending = true`，本轮结束后若 `maxKnownSeq > syncedSeq` 再合并续跑一次，彻底杜绝并发重复 HTTP 拉取。
+   - **按页顺序推进与永久空洞跨越**：启动每轮 `/sync`（或启动/重连批量 `/sync/batch`）前先快照 `targetSeq = maxKnownSeq`，按 `cursor = syncedSeq, limit = 100` 循环分页拉取：
+     - 若返回满页（`size == limit` / `hasMore == true`）：单事务入库并**只按该页服务端返回的最大 `seq` 推进 `syncedSeq`**（绝不把内存中乱序先到的更高 `seq` 混入，防止跳过中间页）；
+     - 若返回尾页（`size < limit` / `hasMore == false`，含空页）：单事务入库并将 `syncedSeq` 推进至 `max(pageMaxSeq, targetSeq)`，把该区间内不存在的编号正式确认为永久空洞并直接跨过，后续不再重复请求。
+   - **大缺口截断与冷热历史衔接**：新设备首次同步（`syncedSeq == 0`）或增量同步连续拉满页超过阈值（如超过 2 页、即实际缺失 `> 200` 条真实消息，而非仅凭 `seq` 数值差）时，直接拉取最新一屏（`/messages`）秒开展示；历史向上翻页优先读本地 SQLite，本地不足且 `history_exhausted == 0` 再按 `beforeSeq` 向服务端拉取回填（服务端返回 `< limit` 即置 `history_exhausted = 1`）；跳转定位统一走 `/around`。
+   - **晚提交并发兜底**：因 Redis 分号早于 DB 事务提交，极端并发下可能出现 `101` 比 `102` 晚几毫秒提交而被某次 `/sync` 误判为空洞跳过；打开会话、重连或回前台时对最近一页（固定条数窗口，如最近 30~50 条）做一次轻量回扫，按 `msgId` 幂等补齐且**只增不减**持久 `syncedSeq`，兼顾空洞放行与零漏消息。
 
 ---
 
@@ -283,7 +296,7 @@ stateDiagram-v2
 
 | 表 | 核心字段与索引 | 职责 |
 |---|---|---|
-| `sessions` | `id`、`user_id`、`receiver_user_id`、`conversation_id`(UNIQUE)、`delivery_method`、`name`、`avatar`、`last_msg_type/content/user_name/time`、`unread_count`、**`synced_seq`、`max_known_seq`、`read_seq`**、`history_exhausted`、`is_pinned`、`is_muted`、`deleted_boundary_seq`、`updated_at` | 会话列表与三游标持久化；重启重载时若 `stored_synced_seq > 0` 取 `min(stored_synced_seq, msg_max_seq)`，若 `stored_synced_seq == 0` 保持 `0` 触发首屏同步，并用 `max` 校准 `max_known_seq`，保障崩溃后空洞与首屏必恢复 |
+| `sessions` | `id`、`user_id`、`receiver_user_id`、`conversation_id`(UNIQUE)、`delivery_method`、`name`、`avatar`、`last_msg_type/content/user_name/time`、`unread_count`、**`synced_seq`、`max_known_seq`、`read_seq`**、`history_exhausted`、`is_pinned`、`is_muted`、`deleted_boundary_seq`、`updated_at` | 会话列表与三游标持久化；`synced_seq` 与消息入库在单事务内原子提交，允许区间内或末尾存在永久空洞，重启直接信任持久化 `stored_synced_seq`（不强制用 `msg_max_seq` 回退以免已确认空洞被重复空拉；`stored_synced_seq == 0` 保持 `0` 触发首屏同步），并用 `max(stored_max_known_seq, stored_synced_seq, msg_max_seq)` 校准 `max_known_seq`；`unread_count` 按本地实际可见非本人消息（`seq > read_seq`）统计 |
 | `messages` | `local_id`(PK)、`msg_id`(可空 UNIQUE)、`ack_id`(可空)、`session_id`、`conversation_id`、`seq`、`sender_id`、`receiver_id`、`sender_name`、`sender_avatar`、`is_self`、`type`、`delivery_method`、`content`、`metadata_json`、`timestamp`、`status`、`attempt`、`next_retry_at`、`created_at` | 承载聊天时间线与待发/失败 Outbox（避免双表同步）；索引：`(conversation_id, seq, msg_id)`、`(sender_id, ack_id)` 部分唯一索引（`ack_id > 0`）、`(status, next_retry_at)` |
 | `session_drafts` | `session_id`(PK)、`draft_text`、`updated_at` | 输入框草稿持久化 |
 | `user_profiles` | `user_id`(PK)、`username`、`nickname`、`nickname_pinyin`、`remark`、`avatar`、`relation_type`、`updated_at` | 好友与群成员资料离线缓存 + 拼音检索支持 |
@@ -293,7 +306,7 @@ stateDiagram-v2
 | `kv_settings` | `key`(PK)、`value_json`、`updated_at` | 跨端应用非敏感偏好设置（如缓存上限 `maxCacheSizeMb`、提醒开关等） |
 | `messages_fts` | `FTS5(msg_id UNINDEXED, session_id UNINDEXED, content)` | 本地全文检索；平台 SQLite 未编译 FTS5 时自动透明降级 `LIKE` |
 
-### 7.2 桌面旧库迁移与目录安全切换
+### 7.2 桌面旧库迁移（预留能力，后续 Desktop 接入时启用）与目录安全切换
 - **旧库平滑升级**：启动检测到 `user_version == 0` 的现有桌面库时，先执行 `PRAGMA wal_checkpoint(TRUNCATE)` 并备份原库，在事务内迁移建新表/补列（旧 `local_seq` 迁为 `synced_seq`，`messages.id` 结合 `status`/`seq` 区分临时 `ackId` 与正式 `msgId`，旧失败项保留但禁止自动重发）、重建 FTS 并校验行数后切换。
 - **数据目录迁移**：严格执行 `停写 → WAL checkpoint(TRUNCATE) → 关库 → 搬迁 db 文件 → 重开连接`，避免 Windows 文件句柄占用或 WAL 丢失。
 
@@ -323,9 +336,9 @@ stateDiagram-v2
 ### 8.4 附件分片上传与恢复（`ChunkedUploadManager`）
 - 宿主只交付 `FileSource(size, name, mime, openRange)`；不可随机读取或临时授权文件（如 Android `content://`）先流式拷贝到应用暂存区并记录大小与指纹。
 - 复用现有 `/api/file` 协议族：可选 `GET /check/{md5}` 秒传 → 小文件 `POST /upload/simple` 或大文件 `5 MiB` 分片（`POST /uploadId` → `POST /upload/chunk` → `GET /upload/progress` → `GET /accessUrl`）。
-- **两阶段演进**：
-  1. **兼容当前服务端**：单任务串行上传分片，响应丢失/崩溃先查 `accessUrl`；仅在本地确认与服务端计数一致且无在途请求时继续，否则重建 `uploadId`，避免把计数误判为通用断点。
-  2. **服务端补齐分片幂等后**：按 `(uploadId, chunkIndex)` 记录唯一有效片、支持缺片列表查询与原子合并锁；客户端升级为 2 片并发 + 全局在途字节限流 + 单片最多 3 次退避重试。
+- **上传策略（优先兼容当前未改动服务端）**：
+  1. **当前 Core 实现（严格兼容现有服务端）**：单任务串行上传分片，响应丢失/崩溃先查 `accessUrl`；仅在本地确认与服务端计数一致且无在途请求时继续，否则重建 `uploadId`，避免把计数误判为通用断点。
+  2. **预留扩展点（后续如升级服务端分片幂等时启用）**：若后续服务端支持按 `(uploadId, chunkIndex)` 幂等与缺片查询，再开启 2 片并发 + 全局在途字节限流 + 单片最多 3 次退避重试。
 - **上传与发消息解耦**：视频原片与宿主生成的缩略图分列 `MAIN` / `THUMB` 两个 `role` 任务；全部必需附件完成后在单事务内回填 `remote_url` 并将消息推进至 `QUEUED`；后续断线或 ACK 重试绝不重复上传文件。
 
 ---
@@ -358,12 +371,20 @@ stateDiagram-v2
 
 ## 11. 分阶段落地与验收标准
 
+> **当前策略：先集中完成 `core/` 并独立验收，现有 `common`、`server`、`api`、`desktop`、`web-ui` 一律不动，暂不新建 Android/iOS 应用工程；待 `core/` 全部写完并验收通过后，再决定下一步各端接入顺序。**
+
+### 11.1 当前聚焦阶段（Core-Only）
+
 | 阶段 | 交付内容 | 核心验收标准 |
 |---|---|---|
-| **Phase 1：工程骨架与 `core/protocol`** | 初始化 `core/` Gradle KMP 工程；实现 24B Header、8 类 Command、CRC16、显式 `MessageState`、WS 映射与 Golden 互测 | Java `common` 与 KMP `protocol` 互编互解 100% 字节一致；覆盖中文/emoji、空体 CRC、半包/粘包、坏长度、64 位大整数与负命令码 |
-| **Phase 2：`core/engine` 通信与存储核** | 实现 `TcpTransport`（预留 `WebSocketTransport`）、指数退避重连、心跳、单飞 Token 刷新、分级 ACK 重试、三游标同步引擎、SQLDelight Schema 与旧库迁移 | 针对真实本地 `server`/`api` 跑通集成测试：断网单飞重连、旧连接关闭不干扰新连接、落库失败回 `FAILED` 不留脏键、超 24h 重发 DB 幂等、`100→102` 及 `102→260` 大空洞不漏消息、重启空洞自恢复 |
-| **Phase 3：媒体缓存、上传、通讯录与通话核** | 迁入 `ImageCacheManager`、`ProgressiveMediaCache`、`DiskCacheLruPruner`、`ChunkedUploadManager`、`ContactService`（含拼音）与 `CallStateMachine` | 单路渐进缓存仅发 1 次上游拉流、>64KB seek 穿透、Windows 无锁落盘、LRU 淘汰达标、通话忙线自动 `BUSY` 与跨会话信令隔离通过 |
-| **Phase 4：Desktop 瘦身接入** | `core/engine` 发布本地 Maven；`desktop` 移除自建 Netty `Client`、`LocalDatabase`、同步与缓存逻辑，改为 `JavaImtpClient` + 薄 `FxChatStoreAdapter` | 桌面端所有聊天、媒体边下边播、音视频通话、多账号切换、目录迁移、离线秒开零回归 |
-| **Phase 5：Android / iOS 接入与可选服务端协议统一** | 产出 `.aar` / `.xcframework` 接入移动端；按需让 `server`/`api` 消费 `core/protocol` JVM `.jar` 并补齐精准未读计数与分片幂等 | 三端互发文本/媒体/群聊、跨端已读删除一致；按需开启 WSS 443 穿墙降级可用 |
+| **Phase 1：工程骨架与 `core/protocol`** | 初始化 `core/` Gradle KMP 工程；实现 24B Header、8 类 Command、CRC16、显式 `MessageState`、WS 映射与 Golden 互测 | 与现有 Java `common` 导出的 Golden 测试向量互编互解 100% 字节一致；覆盖中文/emoji、空体 CRC、半包/粘包、坏长度、64 位大整数与负命令码 |
+| **Phase 2：`core/engine` 通信、消息与容洞同步核** | 实现 `TcpTransport`（预留 `WebSocketTransport`）、指数退避重连、心跳、单飞 Token 刷新、分级 ACK 重试与重连补发、允许序列空洞的三游标同步引擎、SQLDelight Schema 与 FTS5 | 单元 + 模拟集成测试全绿：断网单飞重连、旧连接关闭不干扰新连接、落库失败回 `FAILED` 不留脏键、同 `ackId` 幂等重发；覆盖**永久空洞**（如 `100→102`、`100→500` 空页/稀疏页一次跨过不死循环、未读数不虚高、重启不回退已确认空洞）及**并发乱序/晚提交回扫**不漏消息 |
+| **Phase 3：`core/engine` 媒体缓存、上传、通讯录与通话核** | 实现 `ImageCacheManager`、`ProgressiveMediaCache`、`DiskCacheLruPruner`、`ChunkedUploadManager`（兼容现有服务端）、`ContactService`（含拼音索引）、`CallStateMachine` 与 `SettingsRepository` | 单路渐进缓存仅发 1 次上游拉流、>64KB seek 穿透、Windows 无锁落盘、LRU 淘汰达标、分片上传断点检测准确、通话忙线自动 `BUSY` 与跨会话信令隔离通过 |
+| **Phase 4：`core/` 真实联调验收与多平台制品构建** | 编写独立 JVM 验收测试套件（直连当前未改动的本地 `server`/`api` 跑完整业务链路）；补齐 `jvmMain` / `androidMain` / `iosMain` 平台桥接并通过编译检查 | 真实联调跑通登录、建连、收发/重试/去重、空洞与大缺口同步、媒体渐进缓存、分片上传、已读/删除通知与通话信令；JVM `.jar` 与移动端编译目标结构就绪，具备进入各端接入条件 |
 
-> **可观测性与安全基线**：`core/engine` 暴露结构化日志与诊断回调（记录连接耗时、退避次数、ACK 延迟、重试次数、无进展分页、缓存命中率与分片重试率），**严禁在日志中打印 Token、消息正文或带签名 URL**。
+### 11.2 后续待定阶段（待 `core/` 完成后再规划，当前暂不启动）
+- **Desktop（JavaFX）接入瘦身**：以 `JavaImtpClient` + 薄 `FxChatStoreAdapter` 替换现有自建网络、存储、同步与缓存模块，并启用旧库平滑迁移。
+- **Android / iOS 纯原生接入**：直接以原生 Kotlin/Jetpack Compose（`.aar`）与原生 Swift/SwiftUI（`.xcframework`）构建移动客户端 UI（无 React Native）。
+- **可选服务端协同演进**：按需评估服务端消费 `core/protocol` JVM `.jar`、升级精准未读计数与分片上传幂等。
+
+> **可观测性与安全基线**：`core/engine` 暴露结构化日志与诊断回调（记录连接耗时、退避次数、ACK 延迟、重试次数、无进展分页、空洞跨越、缓存命中率与分片重试率），**严禁在日志中打印 Token、消息正文或带签名 URL**。

@@ -1,0 +1,399 @@
+-- IMTP Client Core Local Database Schema (SQLite 3.38+ / SQLDelight)
+
+CREATE TABLE sessions (
+    id INTEGER NOT NULL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    receiver_user_id INTEGER NOT NULL,
+    conversation_id TEXT NOT NULL UNIQUE,
+    delivery_method TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    avatar TEXT,
+    last_msg_type INTEGER,
+    last_msg_content TEXT,
+    last_msg_user_name TEXT,
+    last_msg_time INTEGER NOT NULL DEFAULT 0,
+    unread_count INTEGER NOT NULL DEFAULT 0,
+    synced_seq INTEGER NOT NULL DEFAULT 0,
+    max_known_seq INTEGER NOT NULL DEFAULT 0,
+    read_seq INTEGER NOT NULL DEFAULT 0,
+    history_exhausted INTEGER NOT NULL DEFAULT 0,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    is_muted INTEGER NOT NULL DEFAULT 0,
+    deleted_boundary_seq INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_sessions_sort ON sessions(is_pinned DESC, last_msg_time DESC, id DESC);
+
+CREATE TABLE messages (
+    local_id INTEGER NOT NULL PRIMARY KEY,
+    msg_id INTEGER UNIQUE,
+    ack_id INTEGER,
+    session_id INTEGER NOT NULL,
+    conversation_id TEXT NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
+    sender_id INTEGER NOT NULL,
+    receiver_id INTEGER NOT NULL,
+    sender_name TEXT,
+    sender_avatar TEXT,
+    is_self INTEGER NOT NULL DEFAULT 0,
+    type INTEGER NOT NULL,
+    delivery_method TEXT NOT NULL,
+    content TEXT,
+    metadata_json TEXT,
+    timestamp INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 0,
+    next_retry_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_messages_conv_seq ON messages(conversation_id, seq, msg_id);
+CREATE UNIQUE INDEX idx_messages_sender_ack ON messages(sender_id, ack_id) WHERE ack_id IS NOT NULL AND ack_id > 0;
+CREATE INDEX idx_messages_outbox ON messages(status, next_retry_at);
+CREATE INDEX idx_messages_session_seq ON messages(session_id, seq DESC, created_at DESC);
+
+CREATE TABLE session_drafts (
+    session_id INTEGER NOT NULL PRIMARY KEY,
+    draft_text TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE user_profiles (
+    user_id INTEGER NOT NULL PRIMARY KEY,
+    username TEXT,
+    nickname TEXT,
+    nickname_pinyin TEXT,
+    remark TEXT,
+    avatar TEXT,
+    relation_type TEXT NOT NULL DEFAULT 'FRIEND',
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE groups (
+    group_id INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    note TEXT,
+    avatar TEXT,
+    member_count INTEGER NOT NULL DEFAULT 0,
+    members_json TEXT,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE upload_tasks (
+    task_id TEXT NOT NULL PRIMARY KEY,
+    local_id INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    fingerprint TEXT,
+    size INTEGER NOT NULL,
+    mime TEXT NOT NULL,
+    upload_id TEXT,
+    chunk_size INTEGER NOT NULL,
+    total_chunk INTEGER NOT NULL,
+    uploaded_chunks_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 0,
+    next_retry_at INTEGER NOT NULL DEFAULT 0,
+    remote_url TEXT,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(local_id, role)
+);
+
+CREATE TABLE media_cache_index (
+    cache_key TEXT NOT NULL PRIMARY KEY,
+    remote_url TEXT NOT NULL,
+    media_kind TEXT NOT NULL,
+    local_rel_path TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    mime TEXT,
+    last_accessed_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_media_cache_lru ON media_cache_index(last_accessed_at ASC);
+
+CREATE TABLE kv_settings (
+    key TEXT NOT NULL PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+-- ==================== Session Queries ====================
+
+selectAllSessions:
+SELECT * FROM sessions
+ORDER BY is_pinned DESC, last_msg_time DESC, id DESC;
+
+selectSessionById:
+SELECT * FROM sessions WHERE id = ?;
+
+selectSessionByConversationId:
+SELECT * FROM sessions WHERE conversation_id = ?;
+
+upsertSession:
+INSERT INTO sessions (
+    id, user_id, receiver_user_id, conversation_id, delivery_method,
+    name, avatar, last_msg_type, last_msg_content, last_msg_user_name,
+    last_msg_time, unread_count, synced_seq, max_known_seq, read_seq,
+    history_exhausted, is_pinned, is_muted, deleted_boundary_seq, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(conversation_id) DO UPDATE SET
+    id = excluded.id,
+    name = CASE WHEN excluded.name != '' THEN excluded.name ELSE sessions.name END,
+    avatar = COALESCE(excluded.avatar, sessions.avatar),
+    last_msg_type = COALESCE(excluded.last_msg_type, sessions.last_msg_type),
+    last_msg_content = COALESCE(excluded.last_msg_content, sessions.last_msg_content),
+    last_msg_user_name = COALESCE(excluded.last_msg_user_name, sessions.last_msg_user_name),
+    last_msg_time = MAX(sessions.last_msg_time, excluded.last_msg_time),
+    max_known_seq = MAX(sessions.max_known_seq, excluded.max_known_seq),
+    read_seq = MAX(sessions.read_seq, excluded.read_seq),
+    updated_at = excluded.updated_at;
+
+updateSessionCursors:
+UPDATE sessions
+SET synced_seq = ?,
+    max_known_seq = ?,
+    read_seq = ?,
+    unread_count = ?,
+    updated_at = ?
+WHERE conversation_id = ?;
+
+updateSessionLastMessage:
+UPDATE sessions
+SET last_msg_type = :lastMsgType,
+    last_msg_content = :lastMsgContent,
+    last_msg_user_name = COALESCE(:lastMsgUserName, last_msg_user_name),
+    last_msg_time = MAX(last_msg_time, :lastMsgTime),
+    updated_at = :updatedAt
+WHERE conversation_id = :conversationId;
+
+updateSessionHistoryExhausted:
+UPDATE sessions
+SET history_exhausted = ?,
+    updated_at = ?
+WHERE conversation_id = ?;
+
+updateSessionDeletedBoundary:
+UPDATE sessions
+SET deleted_boundary_seq = MAX(deleted_boundary_seq, ?),
+    updated_at = ?
+WHERE conversation_id = ?;
+
+deleteSessionByConversationId:
+DELETE FROM sessions WHERE conversation_id = ?;
+
+deleteSessionById:
+DELETE FROM sessions WHERE id = ?;
+
+selectTotalUnreadCount:
+SELECT COALESCE(SUM(unread_count), 0) FROM sessions;
+
+-- ==================== Message Queries ====================
+
+insertMessage:
+INSERT INTO messages (
+    local_id, msg_id, ack_id, session_id, conversation_id, seq,
+    sender_id, receiver_id, sender_name, sender_avatar, is_self,
+    type, delivery_method, content, metadata_json, timestamp,
+    status, attempt, next_retry_at, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectMessageByLocalId:
+SELECT * FROM messages WHERE local_id = ?;
+
+selectMessageByMsgId:
+SELECT * FROM messages WHERE msg_id = ?;
+
+selectMessageByConvAndSeq:
+SELECT * FROM messages WHERE conversation_id = ? AND seq = ? LIMIT 1;
+
+selectMessageBySenderAndAckId:
+SELECT * FROM messages WHERE sender_id = ? AND ack_id = ? LIMIT 1;
+
+selectTimelineMessages:
+SELECT * FROM (
+    SELECT * FROM messages
+    WHERE conversation_id = ?
+    ORDER BY
+        CASE WHEN seq > 0 THEN 0 ELSE 1 END ASC,
+        CASE WHEN seq > 0 THEN seq ELSE created_at END DESC,
+        local_id DESC
+    LIMIT ?
+) sub
+ORDER BY
+    CASE WHEN seq > 0 THEN 0 ELSE 1 END ASC,
+    CASE WHEN seq > 0 THEN seq ELSE created_at END ASC,
+    timestamp ASC,
+    local_id ASC;
+
+selectOlderMessages:
+SELECT * FROM (
+    SELECT * FROM messages
+    WHERE conversation_id = ? AND seq > 0 AND seq < ?
+    ORDER BY seq DESC, local_id DESC
+    LIMIT ?
+) sub
+ORDER BY seq ASC, timestamp ASC, local_id ASC;
+
+selectSeqsAbove:
+SELECT seq FROM messages
+WHERE conversation_id = ? AND seq > ?
+ORDER BY seq ASC;
+
+selectMaxMessageSeq:
+SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = ?;
+
+countUnreadNonSelfMessages:
+SELECT COUNT(*) FROM messages
+WHERE conversation_id = ? AND seq > ? AND is_self = 0;
+
+selectPendingOutboxMessages:
+SELECT * FROM messages
+WHERE status IN ('QUEUED', 'IN_FLIGHT')
+ORDER BY created_at ASC, local_id ASC;
+
+updateMessageDelivered:
+UPDATE messages
+SET msg_id = COALESCE(:msgId, msg_id),
+    seq = CASE WHEN :seq > 0 THEN :seq ELSE seq END,
+    timestamp = CASE WHEN :timestamp > 0 THEN :timestamp ELSE timestamp END,
+    status = CASE WHEN status = 'READ' THEN 'READ' ELSE 'DELIVERED' END,
+    next_retry_at = 0
+WHERE local_id = :localId;
+
+updateMessageStatus:
+UPDATE messages
+SET status = ?,
+    attempt = ?,
+    next_retry_at = ?
+WHERE local_id = ?;
+
+updateMessageContentAndMetadata:
+UPDATE messages
+SET content = ?,
+    metadata_json = ?,
+    status = ?
+WHERE local_id = ?;
+
+markMessagesReadUpTo:
+UPDATE messages
+SET status = 'READ'
+WHERE conversation_id = ? AND seq > 0 AND seq <= ? AND status = 'DELIVERED';
+
+deleteMessageByLocalId:
+DELETE FROM messages WHERE local_id = ?;
+
+deleteMessagesByConversationId:
+DELETE FROM messages WHERE conversation_id = ?;
+
+searchMessagesLikeAll:
+SELECT * FROM messages
+WHERE content LIKE '%' || ? || '%'
+ORDER BY timestamp DESC, local_id DESC
+LIMIT ?;
+
+searchMessagesLikeInConv:
+SELECT * FROM messages
+WHERE conversation_id = ? AND content LIKE '%' || ? || '%'
+ORDER BY timestamp DESC, local_id DESC
+LIMIT ?;
+
+-- ==================== Draft Queries ====================
+
+upsertDraft:
+INSERT OR REPLACE INTO session_drafts(session_id, draft_text, updated_at)
+VALUES (?, ?, ?);
+
+selectDraft:
+SELECT draft_text FROM session_drafts WHERE session_id = ?;
+
+deleteDraft:
+DELETE FROM session_drafts WHERE session_id = ?;
+
+-- ==================== Contact & Group Queries ====================
+
+upsertUserProfile:
+INSERT OR REPLACE INTO user_profiles(
+    user_id, username, nickname, nickname_pinyin, remark, avatar, relation_type, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+selectFriends:
+SELECT * FROM user_profiles WHERE relation_type = 'FRIEND' ORDER BY nickname_pinyin ASC, nickname ASC;
+
+selectAllProfiles:
+SELECT * FROM user_profiles ORDER BY nickname_pinyin ASC, nickname ASC;
+
+selectUserProfileById:
+SELECT * FROM user_profiles WHERE user_id = ?;
+
+deleteProfilesByRelation:
+DELETE FROM user_profiles WHERE relation_type = ?;
+
+upsertGroup:
+INSERT OR REPLACE INTO groups(group_id, name, note, avatar, member_count, members_json, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectAllGroups:
+SELECT * FROM groups ORDER BY name ASC;
+
+deleteAllGroups:
+DELETE FROM groups;
+
+-- ==================== Upload Task Queries ====================
+
+upsertUploadTask:
+INSERT OR REPLACE INTO upload_tasks(
+    task_id, local_id, role, source_ref, fingerprint, size, mime,
+    upload_id, chunk_size, total_chunk, uploaded_chunks_json,
+    status, attempt, next_retry_at, remote_url, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectUploadTaskById:
+SELECT * FROM upload_tasks WHERE task_id = ?;
+
+selectUploadTasksByLocalId:
+SELECT * FROM upload_tasks WHERE local_id = ?;
+
+selectActiveUploadTasks:
+SELECT * FROM upload_tasks WHERE status NOT IN ('COMPLETED', 'CANCELLED') ORDER BY updated_at ASC;
+
+deleteUploadTasksByLocalId:
+DELETE FROM upload_tasks WHERE local_id = ?;
+
+-- ==================== Media Cache Index Queries ====================
+
+upsertMediaCacheEntry:
+INSERT OR REPLACE INTO media_cache_index(
+    cache_key, remote_url, media_kind, local_rel_path, size_bytes, mime, last_accessed_at, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+selectMediaCacheEntry:
+SELECT * FROM media_cache_index WHERE cache_key = ?;
+
+touchMediaCacheEntry:
+UPDATE media_cache_index SET last_accessed_at = ? WHERE cache_key = ?;
+
+selectAllMediaCacheLru:
+SELECT * FROM media_cache_index ORDER BY last_accessed_at ASC;
+
+selectTotalMediaCacheBytes:
+SELECT COALESCE(SUM(size_bytes), 0) FROM media_cache_index;
+
+deleteMediaCacheEntry:
+DELETE FROM media_cache_index WHERE cache_key = ?;
+
+clearMediaCacheIndex:
+DELETE FROM media_cache_index;
+
+-- ==================== Settings Queries ====================
+
+upsertSetting:
+INSERT OR REPLACE INTO kv_settings(key, value_json, updated_at)
+VALUES (?, ?, ?);
+
+selectSetting:
+SELECT value_json FROM kv_settings WHERE key = ?;
+
+selectAllSettings:
+SELECT * FROM kv_settings;
